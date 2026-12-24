@@ -1,4 +1,8 @@
-/** A small stand-in for a Proxmox VE host, with a self-signed certificate. */
+/**
+ * A small stand-in for a Proxmox VE host, with a self-signed certificate. Give guests different
+ * nodes to make it a cluster. As in a real one, any node takes requests for all of them, but a
+ * request must name the node that holds the guest.
+ */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import https from 'node:https';
@@ -44,6 +48,8 @@ export interface MockHost {
   target: { host: string; port: number };
   pin: string;
   guests: MockGuest[];
+  /** Nodes that are switched off. Requests for them fail, as on a real cluster. */
+  offline: Set<string>;
   /** What the account may do, by path. */
   permissions: Record<string, Record<string, number>>;
   /** What VM screens show, by ID. Others show one flat colour. */
@@ -52,9 +58,9 @@ export interface MockHost {
   /** Makes the next task fail with this text. */
   failNextTask: string;
   /** Every console opened so far. */
-  screens: { vmid: number; peer: WebSocket }[];
+  screens: { vmid: number; node: string; peer: WebSocket }[];
   /** Every container terminal opened so far, with what was typed and the sizes it was given. */
-  terminals: { vmid: number; peer: WebSocket; typed: string; sizes: string[] }[];
+  terminals: { vmid: number; node: string; peer: WebSocket; typed: string; sizes: string[] }[];
   /** Keys pressed in consoles, as "vmid:key". */
   keys: string[];
   close(): void;
@@ -163,6 +169,7 @@ export async function startMockHost({
       guest(201, 'dns-01', 'lxc', 'running'),
       { ...guest(900, 'template', 'qemu', 'stopped'), template: 1 },
     ],
+    offline: new Set(),
     permissions: {
       '/vms/101': all, '/vms/102': { 'VM.Audit': 1 }, '/vms/103': all, '/vms/104': all, '/vms/201': all,
     },
@@ -224,18 +231,26 @@ export async function startMockHost({
       }
       if (route === '/access/permissions') return reply(mock.permissions);
 
-      const task = /^\/nodes\/n1\/tasks\/([^/]+)\/status$/.exec(route);
+      const node = /^\/nodes\/([^/]+)\//.exec(route)?.[1] ?? '';
+      if (mock.offline.has(node)) return reply(null, 595, 'No route to host');
+
+      const task = /^\/nodes\/[^/]+\/tasks\/([^/]+)\/status$/.exec(route);
       if (task) {
-        const entry = tasks.get(decodeURIComponent(task[1]!));
-        if (!entry) return reply(null, 500, 'no such task');
+        const id = decodeURIComponent(task[1]!);
+        const entry = tasks.get(id);
+        if (!entry || !id.startsWith(`UPID:${node}:`)) return reply(null, 500, 'no such task');
         return entry.polls++ === 0
           ? reply({ status: 'running' })
           : reply({ status: 'stopped', exitstatus: entry.result });
       }
 
-      const match = /^\/nodes\/n1\/(qemu|lxc)\/(\d+)\/(.+)$/.exec(route);
+      const match = /^\/nodes\/[^/]+\/(qemu|lxc)\/(\d+)\/(.+)$/.exec(route);
       const found = mock.guests.find((g) => g.vmid === Number(match?.[2]) && g.type === match?.[1]);
       if (!match || !found) return reply(null, 501, 'not implemented');
+      if (found.node !== node) {
+        const folder = found.type === 'lxc' ? 'lxc' : 'qemu-server';
+        return reply(null, 500, `Configuration file 'nodes/${node}/${folder}/${found.vmid}.conf' does not exist`);
+      }
       if (match[3] === 'termproxy') return reply({ port: '5900', ticket: 'PVEVNC:abc+/=', user: 'tester@pve' });
       if (match[3] === 'vncproxy') {
         if (found.vmid === 103) return reply(null, 401, 'expired');
@@ -256,7 +271,7 @@ export async function startMockHost({
         if (found.vmid === 102) {
           return reply(null, 403, 'Permission check failed (/vms/102, VM.PowerMgmt)');
         }
-        const id = `UPID:n1:0000:0000:0000:${action}:${found.vmid}:tester@pve:${tasks.size}`;
+        const id = `UPID:${node}:0000:0000:0000:${action}:${found.vmid}:tester@pve:${tasks.size}`;
         const result =
           mock.failNextTask ||
           (action === 'start' && found.status === 'running' ? 'VM already running' : 'OK');
@@ -287,14 +302,15 @@ export async function startMockHost({
       url.searchParams.get('vncticket') === 'PVEVNC:abc+/=';
     if (!allowed) return void socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
     sockets.handleUpgrade(request, socket, head, (peer) => {
+      const node = /\/nodes\/([^/]+)\//.exec(url.pathname)?.[1] ?? '';
       const container = /\/lxc\/(\d+)\//.exec(url.pathname);
       if (container) {
-        const terminal = { vmid: Number(container[1]), peer, typed: '', sizes: [] as string[] };
+        const terminal = { vmid: Number(container[1]), node, peer, typed: '', sizes: [] as string[] };
         mock.terminals.push(terminal);
         return serveTerminal(terminal);
       }
       const vmid = Number(/\/qemu\/(\d+)\//.exec(url.pathname)?.[1]);
-      mock.screens.push({ vmid, peer });
+      mock.screens.push({ vmid, node, peer });
       serveScreen(peer, vmid, mock);
     });
   });

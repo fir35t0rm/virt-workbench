@@ -17,7 +17,7 @@ Before you post, remove passwords, server addresses, user names and certificate 
 
 ## Suggest a feature
 
-Check the [concept draft](docs/concept-draft.md) first, because it may already be planned. Then open an issue that describes what you are trying to do. VMware Workstation Pro is the guide for how the app should behave, so say if it does the same thing there.
+Check the [concept draft](docs/concept-draft.md) and the [changes since then](docs/changes-from-draft.md) first, because it may already be planned. Then open an issue that describes what you are trying to do. VMware Workstation Pro is the guide for how the app should behave, so say if it does the same thing there.
 
 For anything bigger than a small fix, please open an issue before you write the code. That way you won't spend time on something that doesn't fit.
 
@@ -64,6 +64,7 @@ node tests/packaged.ts
 - **Check the certificate first.** Send nothing to a server until the app has verified its certificate or the user has accepted its fingerprint.
 - **Keep the screens locked down.** Don't loosen the sandbox, context isolation or content security policy. Only add to `src/preload` what a screen really needs.
 - **Treat text from the server as plain text.** Guest names and messages must never be used as HTML.
+- **Leave the concept draft as it is.** It is the original plan. If your change differs from it or adds to it, add a row to [the list of changes](docs/changes-from-draft.md).
 - **Keep changes small.** One fix or feature for each pull request makes it easier to review.
 
 ## Adding a component or picture

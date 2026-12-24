@@ -247,7 +247,7 @@ There is also a view-only test for real servers. The steps are in [`tests/live/t
 | `src/renderer` | The screens, which run sandboxed |
 | `tests` | Automated tests and the real-server test |
 | `scripts` | Writes the third-party notices. Run `npm run notices` after changing a component |
-| `docs` | The [concept draft and specification](docs/concept-draft.md) |
+| `docs` | The original [concept draft](docs/concept-draft.md), and the [changes since then](docs/changes-from-draft.md) |
 
 ## How AI was used
 

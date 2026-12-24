@@ -1,0 +1,74 @@
+# Changes since the concept draft
+
+The [concept draft](concept-draft.md) is the original plan, version 0.13 of 23 December 2026. It is kept as it was written and is not edited. This page records what has been decided, added or left out since then. Where the two differ, this page applies.
+
+*Made with AI: the decisions are Harry Cox's. Claude Opus 5.6, an AI model from Anthropic, wrote this page.*
+
+**To add a change:** put a new row at the bottom of the right table, with the date. If a decision changes again, add another row and leave the old one, so that the history stays.
+
+The only thing added to the draft after it was finished is the line at the top that credits Claude Sonnet 5.6.
+
+## Questions the draft left open
+
+| Date | Question | Decision |
+| --- | --- | --- |
+| 24 Dec 2026 | What will the app be called? | Virt Workbench, with "for Proxmox Virtual Environment" as a separate line, because Proxmox does not allow its trademarks in product names |
+| 24 Dec 2026 | Which open-source licence? | MIT |
+| 24 Dec 2026 | Are TypeScript and React confirmed? | Yes, both |
+| 24 Dec 2026 | Do containers need disk and option editing in the first release? | No. Container settings will be read-only in the first release. Consoles and power control work for both |
+| 24 Dec 2026 | Which Windows version is used for testing? | Windows 11 |
+
+## Changed from the draft
+
+| Date | The draft said | Now | Why |
+| --- | --- | --- | --- |
+| 24 Dec 2026 | Test on CachyOS first, then Windows | Windows came first. CachyOS followed on the same day | Development is on a Windows PC |
+| 24 Dec 2026 | A session starts with **Connect to server** | The app opens to an empty workspace and never forces a sign-in | VMware Workstation Pro works this way |
+| 24 Dec 2026 | Validate host certificates | The same, but only against the app's own built-in list of authorities, not the computer's. For any other certificate, the user compares the fingerprint | This is how it was built. Using the computer's list as well could come later |
+
+## Added since the draft
+
+| Date | Added | Why |
+| --- | --- | --- |
+| 24 Dec 2026 | Ctrl+Alt+Enter for full screen, and Ctrl+Alt+Ins to send Ctrl+Alt+Del | Same keys as VMware Workstation Pro |
+| 24 Dec 2026 | Status checks twice a second while a power action runs | A guest that was rebooting looked stopped |
+| 24 Dec 2026 | A choice of 5 minutes to 4 hours for the automatic sign-out. The normal time is 30 minutes | The draft asks for a sign-out, but gives no time |
+| 24 Dec 2026 | Light, dark and system appearance | User preference |
+| 24 Dec 2026 | A sidebar that can be resized | Long guest names |
+| 24 Dec 2026 | An app icon, made from two open-source icons | The first choice of icon could not be used as a logo |
+| 24 Dec 2026 | Statements that the app was made with AI | Transparency |
+| 24 Dec 2026 | Linux AppImage. Flatpak is left for later | Simpler to build and to run |
+| 24 Dec 2026 | Windows installer and a portable version. The installer can install for one user or for everyone, and the uninstaller can also delete the user's settings | The draft mentions installers without details |
+| 24 Dec 2026 | Only one copy of the app can be open | Two copies shared one settings folder. The second was slow to start, and each could overwrite the other's settings |
+| 24 Dec 2026 | A packaged app stops if its sandbox is off | Linux can turn the sandbox off without saying so |
+
+## Not considered in the draft
+
+| Date | Subject | Where it stands |
+| --- | --- | --- |
+| 24 Dec 2026 | Proxmox VE clusters. The draft mentions them, but not how the app should behave | Not tested on a real cluster. Automated tests use a pretend two-node cluster. They cover the guest list, consoles, power actions, a guest that has moved and a node that is down |
+| 24 Dec 2026 | Proxmox Datacenter Manager | Not tested, and not expected to work. It is a separate product |
+| 24 Dec 2026 | macOS | Not tested. The app can only be run from the source code there, and nobody has tried it |
+
+### Known and expected gaps with clusters
+
+- The sidebar does not show which node a guest is on.
+- If you connect to two nodes of the same cluster, every guest is listed twice.
+- If the node you signed in to goes down, the connection is lost, even if other nodes are still running.
+- After a guest moves to another node, its console is expected to close. **Reconnect** then works once the list has been refreshed, which happens every 5 seconds.
+
+## In the draft, but not built yet
+
+| Item | Draft section |
+| --- | --- |
+| Show the node of each guest | F2, Listings |
+| Sort the lists | Listings |
+| SPICE consoles | Console viewer selection |
+| View and change settings and hardware | F5 to F8 |
+| Snapshots | F9, F10 |
+| Backups | F11, F12 |
+| Progress and logs of tasks | F13. The app waits for power actions and shows errors, but not the log |
+| Clipboard sharing with VMs | Further security requirements |
+| Independent security review | Further security requirements |
+| Signed installers or checksums | Further security requirements |
+| Export and import of VMs, and OpenID Connect sign-in | Planned for after the first release |
