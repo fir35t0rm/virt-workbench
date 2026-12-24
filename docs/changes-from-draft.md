@@ -43,6 +43,8 @@ The only thing added to the draft after it was finished is the line at the top t
 | 24 Dec 2026 | Only one copy of the app can be open | Two copies shared one settings folder. The second was slow to start, and each could overwrite the other's settings |
 | 24 Dec 2026 | A packaged app stops if its sandbox is off | Linux can turn the sandbox off without saying so |
 | 24 Dec 2026 | The portable version keeps its settings in a folder beside it, separate from the installed version | They should move with it, and not be left behind on other computers |
+| 25 Dec 2026 | Six Linux libraries that the build tool adds to the AppImage are left out | The app does not use them, and two are under the GPL, which the draft says needs approval |
+| 25 Dec 2026 | Credits for the program that starts the AppImage. One part of it, libfuse, is under the LGPL | Every AppImage has it. It runs separately, so the app stays under the MIT License |
 
 ## Not considered in the draft
 

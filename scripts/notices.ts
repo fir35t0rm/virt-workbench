@@ -63,6 +63,35 @@ const COMPONENTS: Record<string, Component> = {
 
 const LINE = '='.repeat(80);
 
+/** The parts of the AppImage starter. scripts/appimage.ts makes sure that it is the version checked here. */
+const STARTER_PARTS: { name: string; licence: string; source: string; file: string; note?: string }[] = [
+  {
+    name: 'AppImage type 2 runtime 20251108',
+    licence: 'MIT',
+    source: 'https://github.com/AppImage/type2-runtime/tree/20251108',
+    file: 'type2-runtime.txt',
+    note:
+      'Copyright (c) 2004-24 Simon Peter. Portions Copyright (c) 2007 Alexander Larsson. Portions from\n' +
+      'WjCryptLib_Md5, originally written by Alexander Peslyak and modified by WaterJuice (public domain).',
+  },
+  {
+    name: 'libfuse 3.15.0',
+    licence: 'LGPL-2.1',
+    source: 'https://github.com/libfuse/libfuse/releases/tag/fuse-3.15.0',
+    file: 'libfuse.txt',
+    note:
+      'Copyright (C) 2001-2007 Miklos Szeredi. The other authors are listed at\n' +
+      'https://github.com/libfuse/libfuse/blob/fuse-3.15.0/AUTHORS\n' +
+      'The AppImage project changed one file, lib/mount.c. The change, and all that is needed to build\n' +
+      'the starter again with another version of libfuse, are in the source of the runtime above.',
+  },
+  { name: 'squashfuse 0.5.2', licence: 'BSD-2-Clause', source: 'https://github.com/vasi/squashfuse/tree/0.5.2', file: 'squashfuse.txt' },
+  { name: 'Zstandard 1.5.6', licence: 'BSD-3-Clause', source: 'https://github.com/facebook/zstd/tree/v1.5.6', file: 'zstd.txt' },
+  { name: 'zlib 1.3.1', licence: 'Zlib', source: 'https://github.com/madler/zlib/tree/v1.3.1', file: 'zlib.txt' },
+  { name: 'mimalloc', licence: 'MIT', source: 'https://github.com/microsoft/mimalloc', file: 'mimalloc.txt' },
+  { name: 'musl 1.2.5', licence: 'MIT', source: 'https://musl.libc.org', file: 'musl.txt' },
+];
+
 /** Licences of parts that are not npm packages, kept beside this file. */
 function licenceText(file: string): string {
   return fs.readFileSync(path.join(import.meta.dirname, file), 'utf8').replace(/\r\n/g, '\n').trim();
@@ -142,6 +171,22 @@ export function buildNotices(): string {
     '',
     licenceText('apache-2.0-licence.txt'),
     '',
+    LINE,
+    'The AppImage starter (Linux only)',
+    '',
+    'Every AppImage begins with a small program that opens the file and runs the app. It is separate',
+    'from Virt Workbench, and is made of the parts below.',
+    '',
+    ...STARTER_PARTS.flatMap(({ name, licence, source, file, note }) => [
+      LINE,
+      `AppImage starter: ${name}`,
+      `Licence: ${licence}`,
+      `Source: ${source}`,
+      ...(note ? ['', note] : []),
+      '',
+      licenceText(path.join('appimage-licences', file)),
+      '',
+    ]),
   ].join('\n');
 }
 

@@ -265,7 +265,7 @@ AI-written code can contain mistakes that are easy to miss. Look through the cod
 
 © 2026 Harry Cox ([fir35t0rm](https://github.com/fir35t0rm)). Released under the [MIT License](LICENSE): you may use, change and share the code if you keep the copyright and licence notice. The components below keep their own licences.
 
-Virt Workbench uses [Electron](https://www.electronjs.org), [noVNC](https://novnc.com), [xterm.js](https://xtermjs.org), [React](https://react.dev) and [ws](https://github.com/websockets/ws). Their versions, licences and authors are listed in the app under **Help > About and credits**, and their full licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+Virt Workbench uses [Electron](https://www.electronjs.org), [noVNC](https://novnc.com), [xterm.js](https://xtermjs.org), [React](https://react.dev) and [ws](https://github.com/websockets/ws). Their versions, licences and authors are listed in the app under **Help > About and credits**, and their full licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). That file also covers the small program from the [AppImage](https://appimage.org) project that starts the Linux version.
 
 The app icon ([build/icon.png](build/icon.png)) was made by Harry Cox from two open-source icons, found through [Iconstack](https://iconstack.io). Both were resized, recoloured and joined together:
 

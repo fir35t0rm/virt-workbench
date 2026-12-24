@@ -59,7 +59,12 @@ linux:
     - from: build/icon.png
       to: icon.png
 
+# Leaves electron-builder's extra libraries out of the AppImage, and checks that they are gone.
+artifactBuildStarted: ./scripts/appimage.ts
+afterAllArtifactBuild: ./scripts/appimage.ts
+
 # The default (0.0.0) turns the sandbox off in the menu entry, and needs the old FUSE 2 library.
+# scripts/appimage.ts has this number too.
 toolsets:
   appimage: 1.0.3
 
