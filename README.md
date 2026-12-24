@@ -1,0 +1,196 @@
+# Virt Workbench
+
+**for Proxmox Virtual Environment**
+
+Virt Workbench is a desktop app for working with the virtual machines (VMs) and containers on your Proxmox VE servers. It lists them in a sidebar and opens their consoles in tabs, so you don't need a browser window for each one. If you have used VMware Workstation Pro, the layout will feel familiar.
+
+> **Early version (0.1.0).** You can use it for consoles and power control, but it is still being built and has had no independent security review. Try it on a test server first.
+>
+> **Made with AI.** The code was written by Claude Opus 5.6, an AI model from Anthropic. [Read more](#how-ai-was-used).
+
+![Virt Workbench with two servers in the sidebar and a Linux desktop open in a tab](docs/images/main-window.png)
+
+*The servers and guests in these pictures are made up.*
+
+## What it does
+
+- Connects to several Proxmox VE servers at once
+- Opens VM screens and container terminals in tabs
+- Starts, shuts down, stops and reboots guests (VMs and containers)
+- Keeps the list of guests and their status up to date, with a filter to find one quickly
+- Goes full screen, and sends Ctrl+Alt+Del to a VM
+- Signs in with your Proxmox VE user name and password, including accounts from a directory such as Active Directory
+- Supports authenticator app codes and recovery keys
+- Signs you out when you stop using it
+- Has light and dark modes
+
+**Not available yet:** SPICE consoles, changing VM settings, snapshots and backups. Security keys (WebAuthn) and single sign-on (OpenID Connect) are not supported.
+
+## What you need
+
+- A Proxmox VE server that your computer can reach, usually on port 8006. The app is developed against version 9.3.
+- An account on that server with [the right permissions](#permissions).
+- Windows 11. Linux is planned, but the app has not been tested there yet.
+- [Node.js](https://nodejs.org) 22.18 or later, to run or build the app.
+
+## Install
+
+There is no ready-made download yet, so you run the app from its source code.
+
+1. Download this repository with **Code > Download ZIP** and unzip it, or clone it with Git.
+2. Open a terminal in the folder.
+3. Run:
+
+   ```bash
+   npm install
+   npm start
+   ```
+
+The first run also downloads Electron, which can take a few minutes. After that, `npm start` is all you need.
+
+### Make a Windows program
+
+To get a program that opens without a terminal, run:
+
+```bash
+npm run dist
+```
+
+This puts an installer and a portable version in the `release` folder. They are not signed, so Windows may warn you about an unknown publisher.
+
+Your build will have the standard Electron icon, because the app's own icon [can't be shared here](#licence-and-credits). To use another one, save it as `build/icon.png`, at least 256 by 256 pixels.
+
+## Use it
+
+### Connect to a server
+
+1. Select **Connect to a server**.
+2. Enter the server's address, such as `pve.example.local`. Add the port if it is not 8006.
+3. If your computer does not trust the server's certificate, the app shows its fingerprint. [Compare it with the server's](#check-a-certificate), then select **Accept and remember**.
+4. Enter your user name without the realm, so `jsmith` and not `jsmith@pve`. Enter your password and choose your realm.
+5. Select **Sign in**. If your account uses two-factor authentication, enter your code when asked.
+
+To add another server, choose **File > Connect to server**.
+
+![The certificate check, which shows the server's fingerprint](docs/images/check-certificate.png)
+
+### Work with guests
+
+- **Open a console:** select a running guest in the sidebar. Each guest opens in its own tab.
+- **Find a guest:** type part of its name or ID in the box at the top of the sidebar. Press Esc to clear it.
+- **Resize the sidebar:** drag its edge. Double-click the edge to go back to the normal width.
+- **Start, shut down, stop or reboot:** right-click the guest in the sidebar. For the guest in the open tab, you can also use the toolbar or the **Guest** menu. **Shut down** asks the guest to close cleanly. **Stop** cuts the power, so unsaved work may be lost.
+- **Close a tab:** this closes only the console. The guest keeps running.
+- **Disconnect from a server:** right-click its name in the sidebar, or use the **File** menu.
+
+![The right-click menu of a guest: Open console, Start, Shut down, Stop and Reboot](docs/images/guest-menu.png)
+
+Containers open as a text terminal:
+
+![A container's terminal open in a tab](docs/images/container.png)
+
+### Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+Alt+Enter | Enter or leave full screen |
+| Ctrl+Alt+Ins | Send Ctrl+Alt+Del to the VM |
+| Ctrl+Shift+C | Copy the selected text from a container |
+| Ctrl+Shift+V | Paste into a container |
+
+Copy and paste between your computer and a VM is not available yet.
+
+### Automatic sign-out
+
+The app signs out after 30 minutes without keyboard or mouse input. To choose from 5 minutes to 4 hours, go to **File > Preferences**. Your guests keep running.
+
+### Light and dark mode
+
+The app starts with the same mode as your computer. To always use one, go to **File > Preferences** and change **Appearance** to **Light** or **Dark**.
+
+## Permissions
+
+The app can only do what your Proxmox VE account allows. Your account needs these privileges on each guest:
+
+| Privilege | Lets you |
+| --- | --- |
+| `VM.Audit` | See the guest in the list |
+| `VM.Console` | Open its console |
+| `VM.PowerMgmt` | Start, shut down, stop and reboot it |
+
+An administrator can create a role with only these privileges and give it to a user. This example gives `jsmith@pve` access to guest 101. Run it as root on a Proxmox VE node:
+
+```bash
+pveum role add VirtWorkbench -privs "VM.Audit VM.Console VM.PowerMgmt"
+pveum acl modify /vms/101 --users jsmith@pve --roles VirtWorkbench
+```
+
+Avoid using `root@pam` for everyday work.
+
+## Security
+
+- Passwords, codes and sign-in tickets are never saved to disk.
+- The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember my user name for this host**.
+- It sends nothing to a server until your computer trusts the certificate or you have accepted its fingerprint. It warns you if an accepted certificate changes later.
+
+### Check a certificate
+
+Many Proxmox VE servers use a certificate that your computer does not know. To check that you have reached the right server:
+
+1. Open the Proxmox VE web page, from a computer and network you trust.
+2. Select the node, then **System > Certificates**.
+3. Find `pveproxy-ssl.pem`, or `pve-ssl.pem` if the first is not listed.
+4. Compare its fingerprint with the one in the app. Accept it only if they match exactly.
+
+## If something goes wrong
+
+| Problem | What to try |
+| --- | --- |
+| The server cannot be reached | Check the address and port, and any VPN or firewall. Try the IP address instead of the name. |
+| No guests are listed | Ask your administrator for `VM.Audit` on the guests you need. |
+| A power button is greyed out | Point to it to see the reason. |
+| The console is black | The guest's display may be asleep. Select the console and press a key. |
+| The app says the certificate has changed | It may have been renewed. Check with whoever runs the server before you accept it. |
+
+## For developers
+
+The app is built with Electron, TypeScript and React.
+
+```bash
+npm run typecheck
+npm test
+npm run test:ui
+```
+
+These tests use a mock server, so you don't need a real one. They do need `openssl`, which comes with Git for Windows and most Linux systems.
+
+`npm run screenshots` takes the pictures on this page again, also from mock servers. Port 8006 must be free on your computer.
+
+There is also a view-only test for real servers. The steps are in [`tests/live/test-servers.example.yaml`](tests/live/test-servers.example.yaml). Your copy of that file holds real passwords, so keep it outside this folder and never upload it.
+
+| Folder | Holds |
+| --- | --- |
+| `src/main` | Certificate checks, sign-in, API calls and console connections |
+| `src/preload` | The small set of functions the screens may call |
+| `src/renderer` | The screens, which run sandboxed |
+| `tests` | Automated tests and the real-server test |
+| `scripts` | Writes the third-party notices. Run `npm run notices` after changing a component |
+| `docs` | The [concept draft and specification](docs/concept-draft.md) |
+
+## How AI was used
+
+- **Harry Cox** came up with the idea, made the design decisions and tested the app on real Proxmox VE servers.
+- **Claude Sonnet 5.6** was used to discuss the idea and develop it into the [concept draft](docs/concept-draft.md).
+- **Claude Opus 5.6**, working through Claude Code, wrote the code, the automated tests and this page, and made the pictures.
+
+AI-written code can contain mistakes that are easy to miss. Look through the code before you rely on it, and please report anything that looks wrong.
+
+## Licence and credits
+
+© 2026 Harry Cox ([fir35t0rm](https://github.com/fir35t0rm)). Released under the [MIT License](LICENSE): you may use, change and share the code if you keep the copyright and licence notice. The components below keep their own licences.
+
+Virt Workbench uses [Electron](https://www.electronjs.org), [noVNC](https://novnc.com), [xterm.js](https://xtermjs.org), [React](https://react.dev) and [ws](https://github.com/websockets/ws). Their versions, licences and authors are listed in the app under **Help > About and credits**, and their full licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
+App icon: <a href="https://www.flaticon.com/free-icons/workbench" title="workbench icons">Workbench icons created by Talha Dogar - Flaticon</a> ([original](https://www.flaticon.com/free-icon/computer_4042264)). It is used under Flaticon's free licence and is not covered by the MIT License. That licence does not allow sharing the icon file, so it is not in this repository.
+
+This project is not affiliated with or endorsed by Proxmox Server Solutions GmbH. Proxmox is a registered trademark of Proxmox Server Solutions GmbH.

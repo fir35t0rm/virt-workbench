@@ -1,0 +1,159 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Guest } from '../shared/types.ts';
+import { guestKey } from './guestActions.ts';
+import { openTerminal } from './terminalViewer.ts';
+import type { Viewer, ViewerEvents } from './viewer.ts';
+import { openVnc } from './vncViewer.ts';
+
+type State = 'connecting' | 'connected' | 'closed';
+
+/** What the menus can do with a connected console. */
+export interface ConsoleHandle {
+  /** Missing for containers, which have no use for it. */
+  sendCtrlAltDel?: () => void;
+}
+
+interface Props {
+  guest: Guest;
+  /** Set while a power action runs, such as "rebooting…". */
+  progress: string | undefined;
+  /** Whether this console's tab is the one on screen. */
+  active: boolean;
+  /** Goes up when the user goes to the active tab to use it. */
+  enterCount: number;
+  /** Fit the guest's screen to the tab, or show it at its real size with scroll bars. */
+  scale: boolean;
+  /** Called with a handle on connecting, and without one when that ends. Must not change. */
+  onHandle: (key: string, handle: ConsoleHandle | undefined) => void;
+}
+
+/** A guest's console: noVNC for a virtual machine, xterm.js for a container. */
+export function ConsoleView({
+  guest,
+  progress,
+  active,
+  enterCount,
+  scale,
+  onHandle,
+}: Props) {
+  const screen = useRef<HTMLDivElement>(null);
+  const viewer = useRef<Viewer | null>(null);
+  const [state, setState] = useState<State>('connecting');
+  const [reason, setReason] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  /** Whether to take the keyboard on connecting. Never true for a tab in the background. */
+  const wantsFocus = useRef(false);
+  const { server, vmid } = guest;
+  const key = guestKey(guest);
+  const isTerminal = guest.type === 'lxc';
+
+  useEffect(() => {
+    if (!active) wantsFocus.current = false;
+  }, [active]);
+
+  useEffect(() => {
+    if (!active) return;
+    wantsFocus.current = true;
+    viewer.current?.focus();
+    // Only when the user goes to a tab, not when `active` changes by itself.
+  }, [enterCount]);
+
+  const latestScale = useRef(scale);
+  latestScale.current = scale;
+  useEffect(() => viewer.current?.setScale(scale), [scale]);
+
+  function sendCtrlAltDel() {
+    viewer.current?.sendCtrlAltDel?.();
+    viewer.current?.focus();
+  }
+
+  useEffect(() => {
+    if (state !== 'connected') return;
+    onHandle(key, isTerminal ? {} : { sendCtrlAltDel });
+    return () => onHandle(key, undefined);
+  }, [state, key, isTerminal, onHandle]);
+
+  // The console drops while a guest reboots. Reconnect once the guest is back.
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !progress && state === 'closed') setAttempt((n) => n + 1);
+    wasBusy.current = progress !== undefined;
+  }, [progress]);
+
+  useEffect(() => {
+    let mounted = true;
+    setState('connecting');
+    setReason('');
+
+    const events: ViewerEvents = {
+      onConnect: () => {
+        if (!mounted) return;
+        setState('connected');
+        if (wantsFocus.current) viewer.current?.focus();
+      },
+      onClose: (why) => {
+        if (!mounted) return;
+        viewer.current = null;
+        setReason(why);
+        setState('closed');
+      },
+    };
+
+    void (async () => {
+      const result = await window.api.openConsole(server, vmid);
+      if (!mounted) {
+        if (result.ok) window.api.closeConsole(result.value.id);
+        return;
+      }
+      if (!result.ok) {
+        events.onClose(result.error);
+        return;
+      }
+      const { id, password } = result.value;
+      viewer.current =
+        password === null
+          ? openTerminal(screen.current!, id, events)
+          : openVnc(screen.current!, id, password, latestScale.current, events);
+    })();
+
+    return () => {
+      mounted = false;
+      viewer.current?.close();
+      viewer.current = null;
+    };
+  }, [server, vmid, attempt]);
+
+  return (
+    <section className="console" aria-label={`Console of ${guest.name}`}>
+      <header>
+        <strong>
+          {guest.vmid} {guest.name}
+        </strong>
+        <span className="muted" role="status" data-state={state}>
+          {state === 'connecting' ? 'Connecting…' : state === 'connected' ? 'Connected' : 'Closed'}
+        </span>
+        {!isTerminal && (
+          <button
+            type="button"
+            disabled={state !== 'connected'}
+            title="Ctrl+Alt+Ins"
+            onClick={sendCtrlAltDel}
+          >
+            Send Ctrl+Alt+Del
+          </button>
+        )}
+      </header>
+      {state === 'closed' && (
+        <div className="empty">
+          <p role="alert">{progress ? `This guest is ${progress}` : reason}</p>
+          {!progress && (
+            <button type="button" className="primary" onClick={() => setAttempt((n) => n + 1)}>
+              Reconnect
+            </button>
+          )}
+        </div>
+      )}
+      <div className="screen" ref={screen} hidden={state === 'closed'} />
+    </section>
+  );
+}

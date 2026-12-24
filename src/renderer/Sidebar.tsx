@@ -1,0 +1,151 @@
+import type { MouseEvent } from 'react';
+import type { Guest } from '../shared/types.ts';
+import type { Session } from './App.tsx';
+import { guestKey, serverName } from './guestActions.ts';
+import { SidebarEdge, useSidebarWidth } from './SidebarEdge.tsx';
+import type { GuestList } from './useGuestLists.ts';
+
+interface Props {
+  sessions: Session[];
+  lists: Record<string, GuestList>;
+  activeKey: string | null;
+  /** Guests with an action running, and the words that describe it. */
+  progress: Record<string, string>;
+  /** Servers whose guests are folded away. */
+  folded: Record<string, boolean>;
+  onFold: (address: string) => void;
+  /** Shows only guests whose ID or name has every word of this. */
+  filter: string;
+  onFilter: (text: string) => void;
+  onOpen: (guest: Guest) => void;
+  onGuestMenu: (guest: Guest, event: MouseEvent<HTMLElement>) => void;
+  onServerMenu: (address: string, event: MouseEvent<HTMLElement>) => void;
+  /** Why the lists cannot be refreshed, or an empty string. */
+  refreshProblem: string;
+  onRefresh: () => void;
+  onSignInAgain: (session: Session) => void;
+}
+
+export function Sidebar(props: Props) {
+  const [width, setWidth] = useSidebarWidth();
+  return (
+    <>
+      <aside aria-label="Guests" style={{ width }}>
+        <input
+          type="search"
+          name="filter"
+          aria-label="Filter guests"
+          placeholder="Filter by name or ID"
+          value={props.filter}
+          onChange={(event) => props.onFilter(event.target.value)}
+          disabled={props.sessions.length === 0}
+          spellCheck={false}
+        />
+        <header>
+          <strong>Servers</strong>
+          <button
+            type="button"
+            aria-disabled={Boolean(props.refreshProblem)}
+            title={props.refreshProblem}
+            onClick={() => {
+              if (!props.refreshProblem) props.onRefresh();
+            }}
+          >
+            Refresh
+          </button>
+        </header>
+        <div className="servers">
+          {props.sessions.length === 0 && <p className="muted pad">No servers connected.</p>}
+          {props.sessions.map((session) => (
+            <ServerGroup key={session.address} session={session} {...props} />
+          ))}
+        </div>
+      </aside>
+      <SidebarEdge width={width} onChange={setWidth} />
+    </>
+  );
+}
+
+function ServerGroup({ session, ...props }: Props & { session: Session }) {
+  const { address, user, ended } = session;
+  const { guests = null, error = '' } = props.lists[address] ?? {};
+  const words = props.filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = guests?.filter((guest) => {
+    const text = `${guest.vmid} ${guest.name}`.toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+  // A match must not stay hidden in a folded group.
+  const open = words.length > 0 || !props.folded[address];
+
+  return (
+    <section className="server" data-server={address} aria-label={serverName(address)}>
+      <button
+        type="button"
+        className="server-name"
+        aria-expanded={open}
+        title={address}
+        onClick={() => props.onFold(address)}
+        onContextMenu={(event) => props.onServerMenu(address, event)}
+      >
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+          <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        </svg>
+        <strong>{serverName(address)}</strong>
+        <span className="muted">{ended ? 'signed out' : user}</span>
+      </button>
+      {/* Problems show even when the group is folded. */}
+      {ended && (
+        <div className="message" role="alert">
+          {ended}
+          <button type="button" onClick={() => props.onSignInAgain(session)}>
+            Sign in again
+          </button>
+        </div>
+      )}
+      {!ended && error && (
+        <p className="message" role="alert">
+          {error}
+        </p>
+      )}
+      {open && !ended && (
+        <>
+          <ul>
+            {shown?.map((guest) => {
+              const key = guestKey(guest);
+              const busy = props.progress[key];
+              return (
+                <li key={key}>
+                  <button
+                    type="button"
+                    className="guest"
+                    aria-current={key === props.activeKey}
+                    data-vmid={guest.vmid}
+                    onClick={() => props.onOpen(guest)}
+                    onContextMenu={(event) => props.onGuestMenu(guest, event)}
+                  >
+                    <span className={`dot ${busy ? 'busy' : guest.status}`} aria-hidden="true" />
+                    <span className="name">
+                      {guest.vmid} {guest.name}
+                    </span>
+                    <span className="muted">
+                      {guest.type === 'lxc' ? 'CT' : 'VM'} · {busy ?? guest.status}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {!guests && !error && <p className="muted pad">Loading guests…</p>}
+          {guests && guests.length > 0 && shown?.length === 0 && (
+            <p className="muted pad">No matching guests.</p>
+          )}
+          {guests?.length === 0 && (
+            <p className="muted pad">
+              No guests to show. Either none exist, or your account lacks VM.Audit on them.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

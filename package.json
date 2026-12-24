@@ -1,0 +1,50 @@
+{
+  "name": "virt-workbench",
+  "productName": "Virt Workbench",
+  "version": "0.1.0",
+  "description": "Virt Workbench for Proxmox Virtual Environment",
+  "private": true,
+  "license": "MIT",
+  "author": {
+    "name": "Harry Cox",
+    "url": "https://github.com/fir35t0rm"
+  },
+  "type": "module",
+  "main": "dist/main/main.cjs",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build:main": "vite build --config vite.main.config.ts",
+    "build:preload": "vite build --config vite.preload.config.ts",
+    "build:renderer": "vite build --config vite.renderer.config.ts",
+    "build": "npm run build:main && npm run build:preload && npm run build:renderer",
+    "start": "npm run build && electron .",
+    "notices": "node scripts/notices.ts",
+    "dist": "npm run notices && npm run build && electron-builder --win --publish never",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "test:ui": "npm run build && node --test tests/ui/power.ts tests/ui/tabs.ts tests/ui/menus.ts tests/ui/servers.ts tests/ui/codes.ts tests/ui/idle.ts tests/ui/terminal.ts tests/ui/theme.ts tests/ui/sidebar.ts",
+    "screenshots": "npm run build && node tests/screenshots.ts",
+    "test:live": "npm run build && node tests/live/console.ts"
+  },
+  "dependencies": {
+    "@novnc/novnc": "1.7.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/novnc__novnc": "1.7.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright": "1.66.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "yaml": "2.9.1"
+  }
+}

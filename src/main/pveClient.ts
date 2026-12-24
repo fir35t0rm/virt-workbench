@@ -1,0 +1,422 @@
+import https from 'node:https';
+import WebSocket from 'ws';
+import type { CodeKind, Guest, PowerAction, Realm, SecondFactors } from '../shared/types.ts';
+import { formatAddress, type HostTarget } from './address.ts';
+import { hasPrivilege, type PermissionMap } from './permissions.ts';
+import { VerifiedAgent } from './tls.ts';
+
+const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_REPLY_BYTES = 16 * 1024 * 1024;
+/** Tickets last two hours. Renewing hourly leaves room for a failed attempt. */
+const RENEW_INTERVAL_MS = 60 * 60 * 1000;
+const RENEW_RETRY_MS = 5 * 60 * 1000;
+/** Only the guest being acted on is checked this often. */
+const POWER_POLL_MS = 500;
+const REBOOT_TIMEOUT_MS = 2 * 60 * 1000;
+const TASK_TIMEOUT_MS = 10 * 60 * 1000;
+const LIST_LAG_MS = 20_000;
+
+export class PveError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'PveError';
+    this.status = status;
+  }
+}
+
+interface TicketReply {
+  username: string;
+  ticket: string;
+  CSRFPreventionToken?: string;
+  NeedTFA?: number;
+}
+
+interface RealmReply {
+  realm: string;
+  type: string;
+  comment?: string;
+  default?: number;
+}
+
+interface ResourceReply {
+  vmid: number;
+  name?: string;
+  node: string;
+  type: string;
+  status?: string;
+  tags?: string;
+  template?: number;
+}
+
+interface VncProxyReply {
+  port: string | number;
+  ticket: string;
+  password?: string;
+}
+
+interface TermProxyReply {
+  port: string | number;
+  ticket: string;
+  user: string;
+}
+
+export interface TerminalGrant {
+  url: string;
+  /** The first line to send on the websocket. Holds the ticket, so it stays in this process. */
+  login: string;
+}
+
+export interface VncGrant {
+  url: string;
+  password: string;
+}
+
+export class PveClient {
+  readonly target: HostTarget;
+  readonly #agent: VerifiedAgent;
+  #ticket: string | null = null;
+  #csrf: string | null = null;
+  #user = '';
+  /** Proof that the password was right, waiting for the second factor. Not a session. */
+  #challenge: TicketReply | null = null;
+  #renewTimer: NodeJS.Timeout | undefined;
+  /** When each guest last had a power action. Its status is then read directly for a while. */
+  readonly #recent = new Map<number, number>();
+  /** Called when the host no longer accepts the session. */
+  onSessionEnded: ((reason: string) => void) | undefined;
+
+  constructor(target: HostTarget, pin: string | null) {
+    this.target = target;
+    this.#agent = new VerifiedAgent(target, pin);
+  }
+
+  get user(): string {
+    return this.#user;
+  }
+
+  async realms(): Promise<Realm[]> {
+    const data = await this.#request<RealmReply[]>('GET', '/access/domains');
+    return data.map((item) => ({
+      realm: item.realm,
+      type: item.type,
+      comment: item.comment ?? '',
+      isDefault: item.default === 1,
+    }));
+  }
+
+  /** Returns null once signed in, or the second factors to choose from. */
+  async signIn(username: string, realm: string, password: string): Promise<SecondFactors | null> {
+    this.#challenge = null;
+    let reply: TicketReply;
+    try {
+      reply = await this.#request<TicketReply>('POST', '/access/ticket', {
+        username: `${username}@${realm}`,
+        password,
+      });
+    } catch (error) {
+      if (error instanceof PveError && error.status === 401) {
+        throw new PveError(
+          401,
+          'Sign-in was refused. Check the user name, password and realm. ' +
+            'A directory account must also be added or synced to the host first.',
+        );
+      }
+      throw error;
+    }
+    if (reply.NeedTFA) {
+      const factors = readFactors(reply.ticket);
+      if (!factors.totp && !factors.recovery) {
+        throw new Error(
+          'This account only offers a second factor the app does not support, such as a security ' +
+            'key. Add an authenticator app or recovery keys to the account in Proxmox VE.',
+        );
+      }
+      this.#challenge = reply;
+      return factors;
+    }
+    this.#accept(reply);
+    this.#scheduleRenewal(RENEW_INTERVAL_MS);
+    return null;
+  }
+
+  /** The second step. Sends one attempt and never repeats it, as repeats can lock the factor. */
+  async submitCode(kind: CodeKind, code: string): Promise<void> {
+    const challenge = this.#challenge;
+    if (!challenge) throw new Error('Enter your password first.');
+    // Authenticator apps show codes in groups, so ignore spaces.
+    const text = kind === 'totp' ? code.replace(/\s/g, '') : code.trim();
+    if (kind === 'totp' && !/^\d{6,8}$/.test(text)) {
+      throw new Error('Enter the digits shown in your authenticator app.');
+    }
+    if (!text) throw new Error('Enter a recovery key.');
+    let reply: TicketReply;
+    try {
+      reply = await this.#request<TicketReply>('POST', '/access/ticket', {
+        username: challenge.username,
+        password: `${kind}:${text}`,
+        'tfa-challenge': challenge.ticket,
+      });
+    } catch (error) {
+      if (error instanceof PveError && error.status === 401) {
+        throw new PveError(
+          401,
+          kind === 'totp'
+            ? 'The code was refused. Wait for a new one and check that the clock on your phone is right. Repeated wrong codes can lock the account.'
+            : 'The recovery key was refused. It may be mistyped or already used.',
+        );
+      }
+      throw error;
+    }
+    this.#challenge = null;
+    this.#accept(reply);
+    this.#scheduleRenewal(RENEW_INTERVAL_MS);
+  }
+
+  signOut(): void {
+    clearTimeout(this.#renewTimer);
+    this.#ticket = null;
+    this.#csrf = null;
+    this.#challenge = null;
+    this.onSessionEnded = undefined;
+  }
+
+  async guests(): Promise<Guest[]> {
+    const [resources, permissions] = await Promise.all([
+      this.#request<ResourceReply[]>('GET', '/cluster/resources?type=vm'),
+      this.#request<PermissionMap>('GET', '/access/permissions'),
+    ]);
+    const guests = resources
+      .filter((item) => (item.type === 'qemu' || item.type === 'lxc') && !item.template)
+      .map((item) => ({
+        server: formatAddress(this.target),
+        vmid: item.vmid,
+        name: item.name ?? `Guest ${item.vmid}`,
+        node: item.node,
+        type: item.type as Guest['type'],
+        status: item.status ?? 'unknown',
+        tags: item.tags ? item.tags.split(/[;, ]+/).filter(Boolean) : [],
+        canConsole: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Console'),
+        canPower: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.PowerMgmt'),
+      }))
+      .sort((a, b) => a.vmid - b.vmid);
+    return Promise.all(
+      guests.map(async (guest) => ({ ...guest, status: await this.#freshStatus(guest) })),
+    );
+  }
+
+  /** Runs a power action and waits for the host to finish it. */
+  async power(guest: Pick<Guest, 'node' | 'type' | 'vmid'>, action: PowerAction): Promise<void> {
+    const node = `/nodes/${encodeURIComponent(guest.node)}`;
+    // The list may be out of date, so do not start a guest that is already running.
+    if (action === 'start' && (await this.#currentStatus(guest)) === 'running') {
+      this.#recent.set(guest.vmid, Date.now());
+      return;
+    }
+    const task = await this.#request<string>(
+      'POST',
+      `${node}/${guest.type}/${guest.vmid}/status/${action}`,
+      {},
+    );
+    try {
+      await this.#waitForTask(`${node}/tasks/${encodeURIComponent(task)}/status`);
+      if (action === 'reboot') await this.#waitUntilRunning(guest);
+    } finally {
+      this.#recent.set(guest.vmid, Date.now());
+    }
+  }
+
+  async #currentStatus(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<string> {
+    const path = `/nodes/${encodeURIComponent(guest.node)}/${guest.type}/${guest.vmid}/status/current`;
+    return (await this.#request<{ status: string }>('GET', path)).status;
+  }
+
+  /** The host ends a reboot task once the guest is off, then starts the guest separately. */
+  async #waitUntilRunning(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<void> {
+    const deadline = Date.now() + REBOOT_TIMEOUT_MS;
+    while ((await this.#currentStatus(guest)) !== 'running') {
+      if (Date.now() > deadline) throw new Error('The guest shut down but has not started again.');
+      await new Promise((resolve) => setTimeout(resolve, POWER_POLL_MS));
+    }
+  }
+
+  async #waitForTask(path: string): Promise<void> {
+    const deadline = Date.now() + TASK_TIMEOUT_MS;
+    while (true) {
+      const task = await this.#request<{ status: string; exitstatus?: string }>('GET', path);
+      if (task.status === 'stopped') {
+        const result = task.exitstatus ?? 'no result given';
+        // "WARNINGS: n" means the task finished, with notes in its log.
+        if (result === 'OK' || result.startsWith('WARNINGS')) return;
+        throw new Error(`The host reported: ${result}`);
+      }
+      if (Date.now() > deadline) {
+        throw new Error('The task is still running on the host. Check its task log.');
+      }
+      await new Promise((resolve) => setTimeout(resolve, POWER_POLL_MS));
+    }
+  }
+
+  /** The host's guest list lags by several seconds, so ask about a guest that just changed. */
+  async #freshStatus(guest: Guest): Promise<string> {
+    const changed = this.#recent.get(guest.vmid);
+    if (changed === undefined) return guest.status;
+    if (Date.now() - changed < LIST_LAG_MS) {
+      return this.#currentStatus(guest).catch(() => guest.status);
+    }
+    this.#recent.delete(guest.vmid);
+    return guest.status;
+  }
+
+  /** Step 1 of opening a console: ask the host for a port and one-time ticket. */
+  async requestVnc(guest: Pick<Guest, 'node' | 'vmid'>): Promise<VncGrant> {
+    const base = `/nodes/${encodeURIComponent(guest.node)}/qemu/${guest.vmid}`;
+    const reply = await this.#request<VncProxyReply>('POST', `${base}/vncproxy`, {
+      websocket: '1',
+    });
+    return { url: this.#consoleUrl(base, reply), password: reply.password ?? reply.ticket };
+  }
+
+  /** The same for a container's text console. */
+  async requestTerminal(guest: Pick<Guest, 'node' | 'vmid'>): Promise<TerminalGrant> {
+    const base = `/nodes/${encodeURIComponent(guest.node)}/lxc/${guest.vmid}`;
+    const reply = await this.#request<TermProxyReply>('POST', `${base}/termproxy`, {});
+    return { url: this.#consoleUrl(base, reply), login: `${reply.user}:${reply.ticket}\n` };
+  }
+
+  #consoleUrl(base: string, reply: { port: string | number; ticket: string }): string {
+    const query = new URLSearchParams({ port: String(reply.port), vncticket: reply.ticket });
+    return `wss://${formatAddress(this.target)}/api2/json${base}/vncwebsocket?${query}`;
+  }
+
+  /** Step 2: open the websocket. It uses the same certificate check as the API. */
+  openWebSocket(url: string): WebSocket {
+    const socket = new WebSocket(url, 'binary', {
+      agent: this.#agent,
+      headers: { Cookie: this.#cookie() },
+      perMessageDeflate: false,
+      handshakeTimeout: REQUEST_TIMEOUT_MS,
+    });
+    socket.binaryType = 'arraybuffer';
+    return socket;
+  }
+
+  #cookie(): string {
+    return this.#ticket ? `PVEAuthCookie=${encodeURIComponent(this.#ticket)}` : '';
+  }
+
+  #accept(reply: TicketReply): void {
+    if (!reply.ticket || !reply.CSRFPreventionToken) {
+      throw new Error('The host sent an incomplete sign-in reply.');
+    }
+    this.#ticket = reply.ticket;
+    this.#csrf = reply.CSRFPreventionToken;
+    this.#user = reply.username;
+  }
+
+  #scheduleRenewal(delay: number): void {
+    clearTimeout(this.#renewTimer);
+    this.#renewTimer = setTimeout(() => void this.#renew(), delay);
+    this.#renewTimer.unref();
+  }
+
+  async #renew(): Promise<void> {
+    const ticket = this.#ticket;
+    if (!ticket) return;
+    try {
+      // The current ticket stands in for the password, so nobody is asked again.
+      const reply = await this.#request<TicketReply>('POST', '/access/ticket', {
+        username: this.#user,
+        password: ticket,
+      });
+      if (this.#ticket !== ticket) return;
+      this.#accept(reply);
+      this.#scheduleRenewal(RENEW_INTERVAL_MS);
+    } catch (error) {
+      if (this.#ticket !== ticket) return;
+      if (error instanceof PveError && error.status === 401) return;
+      this.#scheduleRenewal(RENEW_RETRY_MS);
+    }
+  }
+
+  #request<T>(method: 'GET' | 'POST', path: string, form?: Record<string, string>): Promise<T> {
+    const body = form ? new URLSearchParams(form).toString() : undefined;
+    const hadTicket = this.#ticket;
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (hadTicket) headers.Cookie = this.#cookie();
+    if (method !== 'GET' && this.#csrf) headers.CSRFPreventionToken = this.#csrf;
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+      headers['Content-Length'] = String(Buffer.byteLength(body));
+    }
+
+    return new Promise<T>((resolve, reject) => {
+      const request = https.request(
+        {
+          agent: this.#agent,
+          host: this.target.host,
+          port: this.target.port,
+          method,
+          path: `/api2/json${path}`,
+          headers,
+        },
+        (response) => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          response.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > MAX_REPLY_BYTES) request.destroy(new Error('The host reply was too large.'));
+            else chunks.push(chunk);
+          });
+          response.on('error', reject);
+          response.on('end', () => {
+            const status = response.statusCode ?? 0;
+            if (status < 200 || status >= 300) {
+              if (status === 401 && hadTicket && this.#ticket === hadTicket) {
+                const ended = this.onSessionEnded;
+                this.signOut();
+                ended?.('Your session has ended. Sign in again.');
+              }
+              return reject(new PveError(status, describeFailure(status, response.statusMessage)));
+            }
+            try {
+              const reply = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { data: T };
+              resolve(reply.data);
+            } catch {
+              reject(new Error('The host sent a reply the app could not read.'));
+            }
+          });
+        },
+      );
+      request.setTimeout(REQUEST_TIMEOUT_MS, () =>
+        request.destroy(new Error('The host did not answer in time.')),
+      );
+      request.on('error', reject);
+      request.end(body);
+    });
+  }
+}
+
+/** The challenge ticket is "PVE:!tfa!<encoded JSON>:...", listing what the account can use. */
+export function readFactors(ticket: string): SecondFactors {
+  try {
+    const part = decodeURIComponent(ticket.split(':')[1] ?? '').replace(/^!tfa!/, '');
+    const offered = JSON.parse(part) as { totp?: boolean; recovery?: string };
+    return {
+      totp: offered.totp === true,
+      recovery: offered.recovery === 'available' || offered.recovery === 'low',
+    };
+  } catch {
+    // Unknown format: offer the usual kind and let the host decide.
+    return { totp: true, recovery: false };
+  }
+}
+
+/** Proxmox VE puts the cause, including any missing privilege, in the status line. */
+function describeFailure(status: number, statusMessage: string | undefined): string {
+  const detail = statusMessage?.trim() || `error ${status}`;
+  return status === 403
+    ? `You do not have permission to do this. The host said: ${detail}`
+    : `The host refused the request: ${detail}`;
+}

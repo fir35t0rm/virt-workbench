@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { formatAddress, parseHostAddress } from '../src/main/address.ts';
+import { IdleTimer } from '../src/main/idle.ts';
+import { hasPrivilege } from '../src/main/permissions.ts';
+import { Settings } from '../src/main/settings.ts';
+import { inputFrame, readLoginReply, resizeFrame } from '../src/main/terminal.ts';
+
+test('reads host addresses in the forms people paste', () => {
+  const cases: [string, string, number][] = [
+    ['pve.example.local', 'pve.example.local', 8006],
+    [' pve.example.local:8443 ', 'pve.example.local', 8443],
+    ['https://pve.example.local:8006/#v1:0', 'pve.example.local', 8006],
+    ['192.0.2.10', '192.0.2.10', 8006],
+    ['pve.example.local:443', 'pve.example.local', 443],
+    ['https://pve.example.local', 'pve.example.local', 8006],
+    ['[2001:db8::1]:8006', '2001:db8::1', 8006],
+  ];
+  for (const [input, host, port] of cases) {
+    assert.deepEqual(parseHostAddress(input), { host, port }, input);
+  }
+  assert.equal(formatAddress({ host: '2001:db8::1', port: 8006 }), '[2001:db8::1]:8006');
+});
+
+test('rejects addresses that are empty, insecure or carry a sign-in', () => {
+  for (const input of ['', '   ', 'http://pve.example.local', 'user:pw@pve.example.local', 'a b']) {
+    assert.throws(() => parseHostAddress(input), Error, input);
+  }
+});
+
+test('warns before signing out, and input starts the time again', () => {
+  const minute = 60_000;
+  let now = 0;
+  const events: string[] = [];
+  const idle = new IdleTimer({
+    limitMs: () => 30 * minute,
+    warn: (on) => events.push(on ? 'warn' : 'clear'),
+    expire: () => events.push('expire'),
+    now: () => now,
+  });
+  idle.start();
+  now = 28 * minute;
+  idle.check();
+  assert.deepEqual(events, []);
+  now = 29 * minute;
+  idle.check();
+  idle.activity();
+  assert.deepEqual(events, ['warn', 'clear']);
+  // 28 minutes after that input, so not yet.
+  now = 57 * minute;
+  idle.check();
+  assert.equal(events.length, 2);
+
+  // After hours asleep, the first input must not save the session.
+  now = 600 * minute;
+  idle.activity();
+  assert.equal(events.at(-1), 'expire');
+  idle.activity();
+  assert.equal(events.filter((event) => event === 'expire').length, 1);
+  idle.stop();
+});
+
+test('frames terminal text by its length in bytes, and reads the login reply', () => {
+  assert.equal(inputFrame(new TextEncoder().encode('é\n')).toString(), '0:3:é\n');
+  assert.equal(resizeFrame(120, 40).toString(), '1:120:40:');
+  assert.equal(resizeFrame(Number.NaN, 99999).toString(), '1:1:1000:');
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+  assert.equal(new TextDecoder().decode(readLoginReply(bytes('OKhello'))!), 'hello');
+  assert.equal(readLoginReply(bytes('OK'))?.byteLength, 0);
+  assert.equal(readLoginReply(bytes('nope')), null);
+});
+
+test('the closest listed path decides a privilege', () => {
+  const map = {
+    '/': { 'VM.Audit': 1, 'VM.Console': 0 },
+    '/vms/101': { 'VM.Audit': 1, 'VM.Console': 0 },
+    '/vms/102': { 'VM.Audit': 1 },
+  };
+  assert.equal(hasPrivilege(map, '/vms/101', 'VM.Console'), true);
+  assert.equal(hasPrivilege(map, '/vms/102', 'VM.Console'), false);
+  assert.equal(hasPrivilege(map, '/vms/103', 'VM.Audit'), true);
+  // Granted on "/" without propagation, so it does not reach a guest.
+  assert.equal(hasPrivilege(map, '/vms/103', 'VM.Console'), false);
+  assert.equal(hasPrivilege({}, '/vms/103', 'VM.Audit'), false);
+});
+
+test('keeps the theme between runs, and ignores a damaged one', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'client-settings-'));
+  try {
+    assert.equal(new Settings(folder).theme, 'system');
+    new Settings(folder).theme = 'dark';
+    assert.equal(new Settings(folder).theme, 'dark');
+    fs.writeFileSync(path.join(folder, 'hosts.json'), JSON.stringify({ theme: 'purple', idleMinutes: 60 }));
+    const damaged = new Settings(folder);
+    assert.equal(damaged.theme, 'system');
+    assert.equal(damaged.idleMinutes, 60);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});

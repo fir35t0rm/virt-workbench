@@ -1,0 +1,416 @@
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  session,
+  shell,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+} from 'electron';
+import type WebSocket from 'ws';
+import type {
+  CodeKind,
+  ConsoleEvent,
+  Guest,
+  HostCheck,
+  Link,
+  PowerAction,
+  Result,
+  SessionEnded,
+  SessionInfo,
+  Shortcut,
+  SignInRequest,
+  SignInStep,
+} from '../shared/types.ts';
+import { IDLE_CHOICES, THEMES, type Preferences } from '../shared/preferences.ts';
+import { formatAddress, parseHostAddress, type HostTarget } from './address.ts';
+import { IdleTimer } from './idle.ts';
+import { PveClient } from './pveClient.ts';
+import { Settings } from './settings.ts';
+import {
+  inputFrame,
+  PING_FRAME,
+  PING_INTERVAL_MS,
+  readLoginReply,
+  resizeFrame,
+} from './terminal.ts';
+import { probeCertificate } from './tls.ts';
+
+const pageFile = path.join(app.getAppPath(), 'dist', 'renderer', 'index.html');
+const pageUrl = pathToFileURL(pageFile).href;
+
+/** The addresses are fixed here, so the screens cannot make the app open anything else. */
+const LINKS: Record<Exclude<Link, 'notices'>, string> = {
+  docs: 'https://pve.proxmox.com/pve-docs/',
+  author: 'https://github.com/fir35t0rm',
+  icon: 'https://www.flaticon.com/free-icons/workbench',
+};
+/** Pressed with Ctrl+Alt. */
+const SHORTCUTS: Record<string, Shortcut | undefined> = {
+  Enter: 'fullScreen',
+  Insert: 'ctrlAltDel',
+};
+const POWER_ACTIONS: PowerAction[] = ['start', 'shutdown', 'stop', 'reboot'];
+
+let window: BrowserWindow | null = null;
+let settings: Settings;
+
+interface Server {
+  client: PveClient;
+  guests: Guest[];
+}
+/** Signed-in servers by address. */
+const servers = new Map<string, Server>();
+
+interface Attempt {
+  target: HostTarget;
+  /** An untrusted certificate shown to the user and waiting for a decision. */
+  untrusted: string | null;
+  /** Set once the certificate is accepted, and ready to sign in. */
+  client: PveClient | null;
+  /** What to remember once signed in. */
+  remember: { realm: string; username: string | undefined } | null;
+}
+/** The connection being set up. It becomes a server once signed in. */
+let attempt: Attempt | null = null;
+
+interface OpenConsole {
+  owner: PveClient;
+  url: string;
+  socket: WebSocket | null;
+  /** The login line of a container's terminal, or null for a VNC console. */
+  login: string | null;
+}
+const consoles = new Map<string, OpenConsole>();
+
+function send(channel: string, payload: unknown): void {
+  if (window && !window.isDestroyed()) window.webContents.send(channel, payload);
+}
+
+function closeConsole(id: string): void {
+  const entry = consoles.get(id);
+  if (!entry) return;
+  consoles.delete(id);
+  entry.socket?.close();
+}
+
+function disconnect(address: string): void {
+  const server = servers.get(address);
+  if (!server) return;
+  servers.delete(address);
+  for (const [id, entry] of [...consoles]) if (entry.owner === server.client) closeConsole(id);
+  server.client.signOut();
+  if (servers.size === 0) idle.stop();
+}
+
+/** Ends a session that the user did not end, and says why. */
+function endSession(address: string, reason: string): void {
+  disconnect(address);
+  send('session:ended', { address, reason } satisfies SessionEnded);
+}
+
+const idle = new IdleTimer({
+  limitMs: () => settings.idleMinutes * 60_000,
+  warn: (on) => send('session:idleWarning', on),
+  expire: () => {
+    const reason = `Signed out after ${settings.idleMinutes} minutes without activity.`;
+    for (const address of [...servers.keys()]) endSession(address, reason);
+  },
+});
+
+/** Turns a finished sign-in into a connected server. */
+function addServer(finished: Attempt, client: PveClient): SessionInfo {
+  if (attempt !== finished) {
+    client.signOut();
+    throw new Error('Sign-in was cancelled.');
+  }
+  attempt = null;
+  const address = formatAddress(client.target);
+  client.onSessionEnded = (reason) => {
+    if (servers.get(address)?.client === client) endSession(address, reason);
+  };
+  servers.set(address, { client, guests: [] });
+  settings.update(address, finished.remember ?? {});
+  idle.start();
+  return { user: client.user, address };
+}
+
+async function prepareHost(target: HostTarget): Promise<HostCheck> {
+  const address = formatAddress(target);
+  if (servers.has(address)) throw new Error(`You are already connected to ${address}.`);
+  const current: Attempt = { target, untrusted: null, client: null, remember: null };
+  attempt = current;
+  const saved = settings.host(address);
+  const probe = await probeCertificate(target);
+  const { certificate } = probe;
+
+  if (!probe.trusted && saved.pin !== certificate.fingerprint) {
+    current.untrusted = certificate.fingerprint;
+    return saved.pin
+      ? { status: 'changed', address, certificate, previousFingerprint: saved.pin }
+      : { status: 'untrusted', address, certificate, reason: probe.reason };
+  }
+
+  const candidate = new PveClient(target, probe.trusted ? null : certificate.fingerprint);
+  const realms = await candidate.realms();
+  current.client = candidate;
+  return {
+    status: 'ready',
+    address,
+    realms,
+    remembered: { realm: saved.realm, username: saved.username },
+  };
+}
+
+function requireServer(address: string): Server {
+  const server = servers.get(address);
+  if (!server) throw new Error('You are not connected to this server.');
+  return server;
+}
+
+function requireGuest(server: Server, vmid: number): Guest {
+  const guest = server.guests.find((item) => item.vmid === vmid);
+  if (!guest) throw new Error('That guest is no longer listed. Refresh and try again.');
+  return guest;
+}
+
+function connectConsole(id: string): void {
+  const entry = consoles.get(id);
+  if (!entry || entry.socket) return;
+  const emit = (event: ConsoleEvent) => send('console:event', event);
+  const socket = entry.owner.openWebSocket(entry.url);
+  entry.socket = socket;
+  let failure = '';
+  let ready = entry.login === null;
+  let ping: NodeJS.Timeout | undefined;
+  socket.on('open', () => {
+    if (entry.login === null) emit({ id, type: 'open' });
+    else socket.send(Buffer.from(entry.login));
+  });
+  socket.on('message', (message) => {
+    let data = message as ArrayBuffer;
+    if (!ready) {
+      const rest = readLoginReply(data);
+      if (!rest) {
+        failure = 'The host refused the console ticket.';
+        socket.close();
+        return;
+      }
+      ready = true;
+      ping = setInterval(() => socket.send(PING_FRAME), PING_INTERVAL_MS);
+      emit({ id, type: 'open' });
+      data = rest;
+    }
+    if (data.byteLength > 0) emit({ id, type: 'data', data });
+  });
+  socket.on('error', (error) => {
+    failure = error.message;
+  });
+  socket.on('close', (code, reason) => {
+    clearInterval(ping);
+    consoles.delete(id);
+    emit({ id, type: 'close', code, reason: failure || reason.toString() });
+  });
+}
+
+function sendToConsole(id: string, frame: (terminal: boolean) => Uint8Array | null): void {
+  const entry = consoles.get(id);
+  if (entry?.socket?.readyState !== 1) return; // 1 is OPEN.
+  const data = frame(entry.login !== null);
+  if (data) entry.socket.send(data);
+}
+
+/** Only the app's own page may call the main process. */
+function isOwnPage(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  return event.senderFrame?.url.split('#')[0] === pageUrl;
+}
+
+function handle<A extends unknown[], T>(channel: string, action: (...args: A) => T | Promise<T>): void {
+  ipcMain.handle(channel, async (event, ...args): Promise<T> => {
+    if (!isOwnPage(event)) throw new Error('Blocked.');
+    return action(...(args as A));
+  });
+}
+
+function handleResult<A extends unknown[], T>(channel: string, action: (...args: A) => Promise<T>): void {
+  handle<A, Result<T>>(channel, async (...args) => {
+    try {
+      return { ok: true, value: await action(...args) };
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : 'Something went wrong.' };
+    }
+  });
+}
+
+function listen<A extends unknown[]>(channel: string, action: (...args: A) => void): void {
+  ipcMain.on(channel, (event, ...args) => {
+    if (isOwnPage(event)) action(...(args as A));
+  });
+}
+
+function registerHandlers(): void {
+  handle('app:name', () => app.getName());
+  handle('app:about', () => ({
+    name: app.getName(),
+    version: app.getVersion(),
+    electron: process.versions.electron ?? '',
+    chromium: process.versions.chrome ?? '',
+  }));
+  handle('app:openLink', async (link: Link) => {
+    if (link === 'notices') {
+      const folder = app.isPackaged ? path.dirname(app.getPath('exe')) : app.getAppPath();
+      await shell.openPath(path.join(folder, 'THIRD-PARTY-NOTICES.txt'));
+    } else if (Object.hasOwn(LINKS, link)) {
+      await shell.openExternal(LINKS[link]);
+    }
+  });
+  handle('app:quit', () => window?.close());
+  handle('app:preferences', (): Preferences => ({
+    idleMinutes: settings.idleMinutes,
+    theme: settings.theme,
+  }));
+  handle('app:setPreferences', ({ idleMinutes, theme }: Preferences) => {
+    if (IDLE_CHOICES.includes(idleMinutes)) settings.idleMinutes = idleMinutes;
+    if (THEMES.includes(theme)) {
+      settings.theme = theme;
+      nativeTheme.themeSource = theme;
+    }
+  });
+  handle('window:setFullScreen', (on: boolean) => window?.setFullScreen(on === true));
+  handle('app:knownHosts', () => settings.knownHosts);
+
+  handleResult('host:check', async (address: string) => prepareHost(parseHostAddress(String(address))));
+
+  handleResult('host:trust', async (fingerprint: string) => {
+    if (!attempt?.untrusted || attempt.untrusted !== fingerprint) {
+      throw new Error('The certificate is no longer waiting for review. Connect again.');
+    }
+    const { target } = attempt;
+    settings.update(formatAddress(target), { pin: fingerprint });
+    return prepareHost(target);
+  });
+
+  handleResult('session:signIn', async (request: SignInRequest): Promise<SignInStep> => {
+    const current = attempt;
+    const client = current?.client;
+    if (!current || !client) throw new Error('Connect to a host first.');
+    const username = String(request.username).trim();
+    const realm = String(request.realm);
+    if (!username || !request.password) throw new Error('Enter your user name and password.');
+    const factors = await client.signIn(username, realm, String(request.password));
+    current.remember = { realm, username: request.rememberUsername ? username : undefined };
+    if (factors) return { done: false, factors };
+    return { done: true, session: addServer(current, client) };
+  });
+
+  handleResult('session:submitCode', async (kind: CodeKind, code: string) => {
+    const current = attempt;
+    const client = current?.client;
+    if (!current || !client) throw new Error('Connect to a host first.');
+    await client.submitCode(kind === 'recovery' ? 'recovery' : 'totp', String(code));
+    return addServer(current, client);
+  });
+
+  handle('host:cancel', () => {
+    attempt = null;
+  });
+
+  handle('session:signOut', (address: string) => disconnect(address));
+
+  handleResult('guests:list', async (address: string) => {
+    const server = requireServer(address);
+    server.guests = await server.client.guests();
+    return server.guests;
+  });
+
+  handleResult('guest:power', async (address: string, vmid: number, action: PowerAction) => {
+    if (!POWER_ACTIONS.includes(action)) throw new Error('Unknown power action.');
+    const server = requireServer(address);
+    await server.client.power(requireGuest(server, vmid), action);
+  });
+
+  handleResult('console:open', async (address: string, vmid: number) => {
+    const server = requireServer(address);
+    const owner = server.client;
+    const guest = requireGuest(server, vmid);
+    const terminal = guest.type === 'lxc' ? await owner.requestTerminal(guest) : null;
+    const vnc = terminal ? null : await owner.requestVnc(guest);
+    if (servers.get(address) !== server) throw new Error('The session has ended.');
+    const id = randomUUID();
+    const { url } = (terminal ?? vnc)!;
+    consoles.set(id, { owner, url, socket: null, login: terminal?.login ?? null });
+    return { id, password: vnc?.password ?? null };
+  });
+
+  listen('console:connect', (id: string) => connectConsole(id));
+  listen('console:send', (id: string, data: Uint8Array) => {
+    sendToConsole(id, (terminal) => (terminal ? inputFrame(data) : data));
+  });
+  listen('console:resize', (id: string, columns: number, rows: number) => {
+    sendToConsole(id, (terminal) => (terminal ? resizeFrame(columns, rows) : null));
+  });
+  listen('console:close', (id: string) => closeConsole(id));
+}
+
+function createWindow(): void {
+  // A packaged program carries its own icon. The file is not in the repository: see README.md.
+  const icon = path.join(app.getAppPath(), 'build', 'icon.png');
+  window = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 800,
+    minHeight: 560,
+    title: app.getName(),
+    ...(fs.existsSync(icon) && { icon }),
+    // Shown until the screens load. The same as --bg in styles.css.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1d21' : '#f4f5f7',
+    webPreferences: {
+      preload: path.join(app.getAppPath(), 'dist', 'preload', 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  window.on('enter-full-screen', () => send('window:fullScreen', true));
+  window.on('leave-full-screen', () => send('window:fullScreen', false));
+  window.webContents.on('input-event', () => idle.activity());
+  // Caught here because a console would otherwise pass every key to its guest.
+  window.webContents.on('before-input-event', (event, input) => {
+    const shortcut = input.control && input.alt ? SHORTCUTS[input.key] : undefined;
+    if (!shortcut) return;
+    event.preventDefault();
+    if (input.type === 'keyDown' && !input.isAutoRepeat) send('window:shortcut', shortcut);
+  });
+  window.on('closed', () => {
+    window = null;
+    attempt = null;
+    for (const address of [...servers.keys()]) disconnect(address);
+  });
+  void window.loadFile(pageFile);
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event) => event.preventDefault());
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+});
+
+app.on('window-all-closed', () => app.quit());
+
+void app.whenReady().then(() => {
+  // The screens need no browser permissions. This also keeps the console away
+  // from the PC's clipboard until the app offers that as a choice.
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  Menu.setApplicationMenu(null);
+  settings = new Settings(app.getPath('userData'));
+  nativeTheme.themeSource = settings.theme;
+  registerHandlers();
+  createWindow();
+});

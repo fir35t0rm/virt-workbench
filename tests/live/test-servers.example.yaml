@@ -1,0 +1,54 @@
+# EXAMPLE of a test server list. Safe to share: every value here is made up.
+#
+# How to use it:
+#   1. Make a folder called  virt-workbench-testing  beside the project folder.
+#   2. Copy this file into it and name the copy  test-servers.yaml
+#      Put your real servers in the copy. Do not put them in this file.
+#   3. Run:  npm run test:live -- lab
+#
+# KEEP test-servers.yaml OUT OF GITHUB. It holds real passwords.
+#   - It belongs outside the project folder, where Git does not look.
+#   - .gitignore also blocks it, in case a copy ends up inside.
+#   - Never use "git add -f" on it, and never upload it through the GitHub website.
+#   - If it is ever pushed, change those passwords straight away. Deleting the
+#     file afterwards does not remove it from the history.
+#
+# Use a test account with only the access it needs, never root@pam.
+# Only the test tools read this file. The app itself never does.
+
+servers:
+  # A name of your choice, used to pick the server on the command line.
+  lab:
+    # Host name or IP address. Add :port if it is not 8006.
+    host: pve.example.local
+    # The part after @ in the sign-in name: pam, pve, or your directory's realm.
+    realm: pve
+    # The part before @.
+    username: test-user
+    # Keep the single quotes, so symbols are read as they are.
+    # If the password contains a single quote, type it twice: 'it''s'
+    password: 'change-me'
+    # If the account uses two-factor, the test waits for you to type the code in
+    # the app window. Never put the code, its secret or a recovery key here.
+    # The VM whose console the test opens. It must be running.
+    vmid: 101
+
+  # Add as many servers as you like.
+  second-site:
+    # For a server with more than one address, make a list. They are tried in
+    # order, such as the IP address when a VPN stops the name from working.
+    host:
+      - pve2.example.local
+      - 192.0.2.10
+    realm: ad-realm
+    username: jsmith
+    password: 'change-me-too'
+    # For several VMs, make a list. Each one opens in its own tab.
+    vmid:
+      - 205
+      - 206
+    # Only for a certificate this PC does not trust, or when connecting by IP
+    # address. In the Proxmox web page, choose the node, then System, then
+    # Certificates. Copy the fingerprint of pveproxy-ssl.pem if it is listed,
+    # or of pve-ssl.pem if not. Do not use pve-root-ca.pem.
+    fingerprint: '00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF'

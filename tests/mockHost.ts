@@ -1,0 +1,306 @@
+/** A small stand-in for a Proxmox VE host, with a self-signed certificate. */
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import https from 'node:https';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { probeCertificate } from '../src/main/tls.ts';
+
+export const PASSWORD = 'p&ss=wörd+';
+const TICKET = 'PVE:tester@pve:00000000::mock+ticket/=';
+
+/** Accounts with a second factor, as a real host describes them in the challenge ticket. */
+const SECOND_FACTORS: Record<string, object | undefined> = {
+  'totponly@pve': { totp: true },
+  'twofactor@pve': { totp: true, recovery: 'available' },
+  'keyonly@pve': { webauthn: { publicKey: {} } },
+};
+
+export interface MockGuest {
+  vmid: number;
+  name: string;
+  node: string;
+  type: 'qemu' | 'lxc';
+  /** The guest's real state. */
+  status: string;
+  /** The state in the guest list, which lags behind as it does on a real host. */
+  listed: string;
+  tags?: string;
+  template?: number;
+  /** Status reads left before a rebooting guest is running again. */
+  returnsIn?: number;
+}
+
+export interface Picture {
+  width: number;
+  height: number;
+  /** Four bytes for each pixel: red, green, blue and one unused. */
+  pixels: Buffer;
+}
+
+export interface MockHost {
+  target: { host: string; port: number };
+  pin: string;
+  guests: MockGuest[];
+  /** What the account may do, by path. */
+  permissions: Record<string, Record<string, number>>;
+  /** What VM screens show, by ID. Others show one flat colour. */
+  pictures: Map<number, Picture>;
+  seen: { method: string; url: string; body: string }[];
+  /** Makes the next task fail with this text. */
+  failNextTask: string;
+  /** Every console opened so far. */
+  screens: { vmid: number; peer: WebSocket }[];
+  /** Every container terminal opened so far, with what was typed and the sizes it was given. */
+  terminals: { vmid: number; peer: WebSocket; typed: string; sizes: string[] }[];
+  /** Keys pressed in consoles, as "vmid:key". */
+  keys: string[];
+  close(): void;
+}
+
+function findOpenssl(): string {
+  const bundled = 'C:\\Program Files\\Git\\usr\\bin\\openssl.exe';
+  return process.platform === 'win32' && fs.existsSync(bundled) ? bundled : 'openssl';
+}
+
+function makeCertificate(name: string): { key: Buffer; cert: Buffer } {
+  // Made fresh for each run, so no private key is ever kept in the repository.
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'client-test-'));
+  const key = path.join(folder, 'key.pem');
+  const cert = path.join(folder, 'cert.pem');
+  try {
+    execFileSync(
+      findOpenssl(),
+      ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+        '-keyout', key, '-out', cert, '-days', '2', '-subj', `/CN=${name}`],
+      { stdio: 'ignore' },
+    );
+    return { key: fs.readFileSync(key), cert: fs.readFileSync(cert) };
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** A tiny VNC server that shows one still picture. Anything but VNC is echoed back. */
+function serveScreen(peer: WebSocket, vmid: number, { keys, pictures }: MockHost): void {
+  const { width, height, pixels } = pictures.get(vmid) ?? {
+    width: 64,
+    height: 40,
+    pixels: Buffer.alloc(64 * 40 * 4, Buffer.from([vmid, 90, 60, 0])),
+  };
+  let step = 0;
+  peer.send(Buffer.from('RFB 003.008\n'));
+  peer.on('message', (message) => {
+    const data = message as Buffer;
+    if (step === 0) {
+      if (!data.toString('latin1').startsWith('RFB')) return peer.send(data);
+      peer.send(Buffer.from([1, 1])); // One security type: none.
+    } else if (step === 1) {
+      peer.send(Buffer.alloc(4)); // Security accepted.
+    } else if (step === 2) {
+      const init = Buffer.alloc(24);
+      init.writeUInt16BE(width, 0);
+      init.writeUInt16BE(height, 2);
+      init.set([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16], 4);
+      peer.send(init);
+    } else {
+      if (step === 3) {
+        const update = Buffer.alloc(16);
+        update.writeUInt16BE(1, 2);
+        update.writeUInt16BE(width, 8);
+        update.writeUInt16BE(height, 10);
+        peer.send(Buffer.concat([update, pixels]));
+      }
+      if (data[0] === 4 && data[1] === 1) keys.push(`${vmid}:${String.fromCharCode(data.readUInt32BE(4))}`);
+    }
+    step++;
+  });
+}
+
+/** Checks the login line, then echoes what is typed, as a container's console does. */
+function serveTerminal(terminal: MockHost['terminals'][number]): void {
+  const { peer } = terminal;
+  let loggedIn = false;
+  peer.on('message', (message) => {
+    const text = (message as Buffer).toString('utf8');
+    if (!loggedIn) {
+      if (text !== 'tester@pve:PVEVNC:abc+/=\n') return peer.close();
+      loggedIn = true;
+      peer.send(Buffer.from('OK'));
+      return peer.send(Buffer.from('dns-01 login: '));
+    }
+    const size = /^1:(\d+):(\d+):$/.exec(text);
+    if (size) return void terminal.sizes.push(`${size[1]}x${size[2]}`);
+    const input = /^0:(\d+):([^]*)$/.exec(text);
+    if (input && Buffer.byteLength(input[2]!) === Number(input[1])) {
+      terminal.typed += input[2];
+      // Ctrl+L stands in for a command with a lot of output.
+      const long = Array.from({ length: 200 }, (_, line) => `\r\nline ${line + 1}`).join('');
+      peer.send(Buffer.from(input[2] === '\f' ? long : input[2]!));
+    }
+  });
+}
+
+export async function startMockHost({
+  name = 'mock.example.local',
+  host = '127.0.0.1',
+  port = 0,
+} = {}): Promise<MockHost> {
+  const guest = (vmid: number, name: string, type: MockGuest['type'], status: string): MockGuest => ({
+    vmid, name, type, status, listed: status, node: 'n1',
+  });
+  const all = { 'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1 };
+  const mock: MockHost = {
+    target: { host, port },
+    pin: '',
+    guests: [
+      guest(102, 'win-lab', 'qemu', 'stopped'),
+      { ...guest(101, 'web-01', 'qemu', 'running'), tags: 'a;b' },
+      guest(103, 'expired', 'qemu', 'running'),
+      guest(104, 'test-vm', 'qemu', 'stopped'),
+      guest(201, 'dns-01', 'lxc', 'running'),
+      { ...guest(900, 'template', 'qemu', 'stopped'), template: 1 },
+    ],
+    permissions: {
+      '/vms/101': all, '/vms/102': { 'VM.Audit': 1 }, '/vms/103': all, '/vms/104': all, '/vms/201': all,
+    },
+    pictures: new Map(),
+    seen: [],
+    failNextTask: '',
+    screens: [],
+    terminals: [],
+    keys: [],
+    close: () => {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+  const tasks = new Map<string, { polls: number; result: string }>();
+
+  const server = https.createServer(makeCertificate(name), (request, response) => {
+    let body = '';
+    request.on('data', (chunk) => (body += chunk));
+    request.on('end', () => {
+      const url = request.url ?? '';
+      const method = request.method ?? '';
+      mock.seen.push({ method, url, body });
+      const reply = (data: unknown, status = 200, message = 'OK') => {
+        response.writeHead(status, message, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify({ data }));
+      };
+      const form = new URLSearchParams(body);
+      const route = url.replace('/api2/json', '');
+
+      if (route === '/access/domains') {
+        return reply([{ realm: 'pam', type: 'pam' }, { realm: 'pve', type: 'pve', default: 1 }]);
+      }
+      if (route === '/access/ticket') {
+        const user = form.get('username') ?? '';
+        const offered = SECOND_FACTORS[user];
+        const challenge = `PVE:!tfa!${encodeURIComponent(JSON.stringify(offered))}:00000000::mock+/=`;
+        if (offered && form.get('tfa-challenge') === null && form.get('password') === PASSWORD) {
+          return reply({ username: user, ticket: challenge, CSRFPreventionToken: 'none', NeedTFA: 1 });
+        }
+        if (offered) {
+          const right = ['totp:123456', 'recovery:aaaa-bbbb-cccc-dddd'].includes(form.get('password') ?? '');
+          if (form.get('tfa-challenge') !== challenge || !right) {
+            return reply(null, 401, 'authentication failure');
+          }
+          return reply({ username: user, ticket: TICKET, CSRFPreventionToken: 'csrf' });
+        }
+        if (form.get('password') !== PASSWORD) return reply(null, 401, 'authentication failure');
+        return reply({ username: form.get('username'), ticket: TICKET, CSRFPreventionToken: 'csrf' });
+      }
+      if (request.headers.cookie !== `PVEAuthCookie=${encodeURIComponent(TICKET)}`) {
+        return reply(null, 401, 'No ticket');
+      }
+      if (method !== 'GET' && request.headers.csrfpreventiontoken !== 'csrf') {
+        return reply(null, 401, 'CSRF check failed');
+      }
+      if (route === '/cluster/resources?type=vm') {
+        return reply(mock.guests.map(({ listed, ...item }) => ({ ...item, status: listed })));
+      }
+      if (route === '/access/permissions') return reply(mock.permissions);
+
+      const task = /^\/nodes\/n1\/tasks\/([^/]+)\/status$/.exec(route);
+      if (task) {
+        const entry = tasks.get(decodeURIComponent(task[1]!));
+        if (!entry) return reply(null, 500, 'no such task');
+        return entry.polls++ === 0
+          ? reply({ status: 'running' })
+          : reply({ status: 'stopped', exitstatus: entry.result });
+      }
+
+      const match = /^\/nodes\/n1\/(qemu|lxc)\/(\d+)\/(.+)$/.exec(route);
+      const found = mock.guests.find((g) => g.vmid === Number(match?.[2]) && g.type === match?.[1]);
+      if (!match || !found) return reply(null, 501, 'not implemented');
+      if (match[3] === 'termproxy') return reply({ port: '5900', ticket: 'PVEVNC:abc+/=', user: 'tester@pve' });
+      if (match[3] === 'vncproxy') {
+        if (found.vmid === 103) return reply(null, 401, 'expired');
+        if (found.vmid === 102) {
+          return reply(null, 403, 'Permission check failed (/vms/102, VM.Console)');
+        }
+        return reply({ port: '5900', ticket: 'PVEVNC:abc+/=' });
+      }
+      if (match[3] === 'status/current') {
+        if (found.returnsIn !== undefined && found.returnsIn-- === 0) {
+          found.status = 'running';
+          delete found.returnsIn;
+        }
+        return reply({ status: found.status });
+      }
+      const action = /^status\/(start|shutdown|stop|reboot)$/.exec(match[3]!)?.[1];
+      if (method === 'POST' && action) {
+        if (found.vmid === 102) {
+          return reply(null, 403, 'Permission check failed (/vms/102, VM.PowerMgmt)');
+        }
+        const id = `UPID:n1:0000:0000:0000:${action}:${found.vmid}:tester@pve:${tasks.size}`;
+        const result =
+          mock.failNextTask ||
+          (action === 'start' && found.status === 'running' ? 'VM already running' : 'OK');
+        mock.failNextTask = '';
+        if (result === 'OK') {
+          found.status = action === 'start' ? 'running' : 'stopped';
+          // As on a real host, the task ends while the guest is still off.
+          if (action === 'reboot') found.returnsIn = 3;
+          if (action !== 'start') {
+            for (const { vmid, peer } of [...mock.screens, ...mock.terminals]) {
+              if (vmid === found.vmid) peer.close();
+            }
+          }
+        }
+        tasks.set(id, { polls: 0, result });
+        return reply(id);
+      }
+      return reply(null, 501, 'not implemented');
+    });
+  });
+
+  const sockets = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (request, socket, head) => {
+    const url = new URL(request.url ?? '', 'https://mock');
+    const allowed =
+      request.headers.cookie === `PVEAuthCookie=${encodeURIComponent(TICKET)}` &&
+      url.searchParams.get('port') === '5900' &&
+      url.searchParams.get('vncticket') === 'PVEVNC:abc+/=';
+    if (!allowed) return void socket.end('HTTP/1.1 401 Unauthorized\r\n\r\n');
+    sockets.handleUpgrade(request, socket, head, (peer) => {
+      const container = /\/lxc\/(\d+)\//.exec(url.pathname);
+      if (container) {
+        const terminal = { vmid: Number(container[1]), peer, typed: '', sizes: [] as string[] };
+        mock.terminals.push(terminal);
+        return serveTerminal(terminal);
+      }
+      const vmid = Number(/\/qemu\/(\d+)\//.exec(url.pathname)?.[1]);
+      mock.screens.push({ vmid, peer });
+      serveScreen(peer, vmid, mock);
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
+  mock.target.port = (server.address() as AddressInfo).port;
+  mock.pin = (await probeCertificate(mock.target)).certificate.fingerprint;
+  return mock;
+}

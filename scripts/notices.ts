@@ -1,0 +1,126 @@
+/**
+ * Writes THIRD-PARTY-NOTICES.txt from the installed packages.
+ *
+ *   npm run notices
+ *
+ * It stops if the app ships a component that is not listed here, so that a new
+ * one gets its licence checked first. Look inside the package too: some files
+ * carry credits that its main licence file leaves out.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+export const NOTICES_FILE = path.join(ROOT, 'THIRD-PARTY-NOTICES.txt');
+
+interface Component {
+  name: string;
+  licence: string;
+  source: string;
+  /** Files in the package that hold the notices to repeat. */
+  files: string[];
+  /** Notices found only in comments, by file. The whole comment is repeated. */
+  comments?: string[];
+  note?: string;
+}
+
+const COMPONENTS: Record<string, Component> = {
+  '@novnc/novnc': {
+    name: 'noVNC',
+    licence: 'MPL-2.0',
+    source: 'https://github.com/novnc/noVNC',
+    files: ['AUTHORS', 'LICENSE.txt', 'docs/LICENSE.MPL-2.0', 'vendor/pako/LICENSE'],
+    comments: ['core/crypto/des.js'],
+    note:
+      'Only the core library is included, without changes. Its source code is available under\n' +
+      'the Mozilla Public License 2.0 at the address above, and in the package at\n' +
+      'https://registry.npmjs.org/@novnc/novnc/-/novnc-{version}.tgz\n' +
+      'It includes pako (MIT) and an encryption routine with its own notices. Both are below.',
+  },
+  '@xterm/xterm': {
+    name: 'xterm.js',
+    licence: 'MIT',
+    source: 'https://github.com/xtermjs/xterm.js',
+    files: ['LICENSE'],
+    note:
+      'Includes code from Visual Studio Code, Copyright (c) Microsoft Corporation, under the same\n' +
+      'MIT License, and is based on a terminal by Fabrice Bellard, Copyright (c) 2011, used with\n' +
+      'permission.',
+  },
+  '@xterm/addon-fit': {
+    name: 'xterm.js fit addon',
+    licence: 'MIT',
+    source: 'https://github.com/xtermjs/xterm.js',
+    files: ['LICENSE'],
+  },
+  react: { name: 'React', licence: 'MIT', source: 'https://github.com/react/react', files: ['LICENSE'] },
+  'react-dom': { name: 'React DOM', licence: 'MIT', source: 'https://github.com/react/react', files: ['LICENSE'] },
+  scheduler: { name: 'React Scheduler', licence: 'MIT', source: 'https://github.com/react/react', files: ['LICENSE'] },
+  ws: { name: 'ws', licence: 'MIT', source: 'https://github.com/websockets/ws', files: ['LICENSE'] },
+};
+
+const LINE = '='.repeat(80);
+
+export function buildNotices(): string {
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8')) as {
+    packages: Record<string, { version: string; license?: string; dev?: boolean }>;
+  };
+  const shipped = Object.entries(lock.packages).filter(([where, entry]) => where && !entry.dev);
+  const sections = shipped.map(([where, { version, license }]) => {
+    const name = where.replace(/^node_modules\//, '');
+    const component = COMPONENTS[name];
+    if (!component) throw new Error(`${name} has not been reviewed. Check its licence, then add it to scripts/notices.ts.`);
+    if (license !== component.licence) {
+      throw new Error(`${name} is now under "${license}", not ${component.licence}. Check it again.`);
+    }
+    const read = (file: string) => fs.readFileSync(path.join(ROOT, where, file), 'utf8').replace(/\r\n/g, '\n');
+    const texts = [
+      ...component.files.map((file) => [file, read(file)]),
+      ...(component.comments ?? []).map((file) => {
+        const comment = /\/\*[^]*?\*\//.exec(read(file))?.[0];
+        if (!comment?.includes('Copyright')) throw new Error(`${name}: no notice found in ${file}.`);
+        return [file, comment.replace(/^\s*\/?\*+\/? ?/gm, '')];
+      }),
+    ];
+    return [
+      LINE,
+      `${component.name} ${version}`,
+      `Licence: ${component.licence}`,
+      `Source: ${component.source}`,
+      ...(component.note ? ['', component.note.replace('{version}', version)] : []),
+      ...texts.map(([file, text]) => `\n--- ${file} ---\n\n${text!.trim()}`),
+      '',
+    ].join('\n');
+  });
+  return [
+    'THIRD-PARTY NOTICES FOR VIRT WORKBENCH',
+    '',
+    'Virt Workbench is Copyright (c) 2026 Harry Cox, under the MIT License. It includes the',
+    'components below, which keep their own licences.',
+    '',
+    'Electron (MIT) and Chromium come with the program. Their notices are in',
+    'LICENSE.electron.txt and LICENSES.chromium.html, in the same folder as this file.',
+    '',
+    'App icon, if your copy has it: Workbench icons created by Talha Dogar - Flaticon',
+    "https://www.flaticon.com/free-icons/workbench, under Flaticon's free licence.",
+    '',
+    ...sections,
+    LINE,
+    'Elevate (elevate.exe)',
+    'Licence: MIT',
+    'Source: https://github.com/jpassing/elevate',
+    '',
+    'Copyright (C) 2007 Johannes Passing, as recorded in the program. The author left the name',
+    'blank in the licence text, which is repeated here as published.',
+    '',
+    'A small helper that electron-builder adds to Windows programs. The app does not use it.',
+    '',
+    fs.readFileSync(path.join(import.meta.dirname, 'elevate-licence.txt'), 'utf8').replace(/\r\n/g, '\n').trim(),
+    '',
+  ].join('\n');
+}
+
+if (import.meta.main) {
+  fs.writeFileSync(NOTICES_FILE, buildNotices());
+  console.log(`Wrote ${path.basename(NOTICES_FILE)}.`);
+}

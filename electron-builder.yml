@@ -1,0 +1,41 @@
+# Makes the Windows programs in release/:  npm run dist
+appId: virt-workbench.prototype
+copyright: Copyright © 2026 Harry Cox
+directories:
+  output: release
+
+# Only what is listed here goes in, so test files and passwords cannot.
+# Everything except ws is already bundled into dist.
+files:
+  - dist/**
+  - package.json
+  - "!node_modules/{react,react-dom,scheduler,@novnc,@xterm}/**"
+
+# Licences, in the program's folder beside the ones Electron adds.
+extraFiles:
+  - THIRD-PARTY-NOTICES.txt
+  - from: LICENSE
+    to: LICENSE.virt-workbench.txt
+
+# Stop the program from being started as plain Node.js or with altered code.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+
+win:
+  target:
+    - nsis
+    - portable
+
+# Installs for the current user, so no administrator is needed.
+nsis:
+  artifactName: Virt-Workbench-Setup-${version}.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+
+portable:
+  artifactName: Virt-Workbench-Portable-${version}.${ext}

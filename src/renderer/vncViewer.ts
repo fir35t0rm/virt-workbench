@@ -1,0 +1,51 @@
+import RFB from '@novnc/novnc';
+import { ConsoleChannel } from './consoleChannel.ts';
+import type { Viewer, ViewerEvents } from './viewer.ts';
+
+/** Shows a virtual machine's screen with noVNC. */
+export function openVnc(
+  container: HTMLElement,
+  id: string,
+  password: string,
+  scale: boolean,
+  events: ViewerEvents,
+): Viewer {
+  let closeReason = '';
+  let open = true;
+  const channel = new ConsoleChannel(id);
+  const rfb = new RFB(container, channel as unknown as WebSocket, {
+    credentials: { username: '', target: '', password },
+  });
+  rfb.scaleViewport = scale;
+  rfb.background = 'transparent';
+
+  // noVNC has set its own handler by now. Wrap it to keep the reason.
+  const handleClose = channel.onclose;
+  channel.onclose = (event) => {
+    closeReason ||= event.reason;
+    handleClose?.(event);
+  };
+  rfb.addEventListener('securityfailure', (event) => {
+    closeReason = event.detail.reason ?? 'The host refused the console ticket.';
+  });
+  rfb.addEventListener('connect', () => events.onConnect());
+  rfb.addEventListener('disconnect', (event) => {
+    open = false;
+    events.onClose(
+      closeReason ||
+        (event.detail.clean ? 'The host closed the console.' : 'The connection was lost.'),
+    );
+  });
+  channel.connect();
+
+  return {
+    focus: () => rfb.focus(),
+    close: () => {
+      if (open) rfb.disconnect();
+    },
+    setScale: (on) => {
+      rfb.scaleViewport = on;
+    },
+    sendCtrlAltDel: () => rfb.sendCtrlAltDel(),
+  };
+}
