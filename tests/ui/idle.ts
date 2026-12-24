@@ -17,6 +17,8 @@ const live = () => mock.screens.filter(({ peer }) => peer.readyState === peer.OP
 before(async () => {
   running = await startApp(undefined, { idleMinutes: 0.15 });
   ({ mock, page } = running);
+  // Any real mouse movement over the window would start the time again.
+  await running.moveOffScreen(true);
 });
 
 after(() => running?.stop());
@@ -34,6 +36,7 @@ test('warns first, and moving the mouse keeps the session', async () => {
 test('signs out and closes consoles, but keeps the tab for later', async () => {
   const actions = mock.seen.filter((item) => item.url.includes('/status/')).length;
   await page.getByRole('alert').getByText(/Signed out after/).waitFor({ timeout: 12_000 });
+  await running.moveOffScreen(false);
   await warning().waitFor({ state: 'detached' });
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(live(), 0);

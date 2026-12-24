@@ -1,5 +1,6 @@
 /** Starts the built app and signs it in to a fresh mock host. */
 import electronPath from 'electron';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,12 @@ export interface RunningApp {
   pressCtrlAlt(keyCode: 'Enter' | 'Insert'): Promise<void>;
   /** Stands in for opening files on this PC, and gives the paths that were asked for. */
   catchOpenedFiles(): Promise<() => Promise<string[]>>;
+  minimize(): Promise<void>;
+  isMinimized(): Promise<boolean>;
+  /** Starts the app again with the same settings folder, and gives its exit code. */
+  openSecondCopy(): Promise<number | null>;
+  /** Moves the window off the screen or back, so that nobody's real mouse can reach it. */
+  moveOffScreen(away: boolean): Promise<void>;
   /** Moves the mouse a little, as real input to the window. */
   moveMouse(): Promise<void>;
   stop(): Promise<void>;
@@ -89,12 +96,50 @@ export async function startApp(
       });
       return () => files.jsonValue();
     };
+    const minimize = () =>
+      app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.minimize());
+    const isMinimized = () =>
+      app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isMinimized());
+    const openSecondCopy = () =>
+      new Promise<number | null>((resolve, reject) => {
+        const copy = spawn(electronPath as unknown as string, ['.', `--user-data-dir=${profile}`], {
+          stdio: 'ignore',
+        });
+        const timer = setTimeout(() => {
+          copy.kill();
+          reject(new Error('The second copy stayed open.'));
+        }, 10_000);
+        copy.on('exit', (code) => {
+          clearTimeout(timer);
+          resolve(code);
+        });
+      });
+    const moveOffScreen = (away: boolean) =>
+      app.evaluate(({ BrowserWindow }, off) => {
+        const appWindow = BrowserWindow.getAllWindows()[0]!;
+        if (off) appWindow.setPosition(-10_000, -10_000);
+        else appWindow.center();
+      }, away);
     const moveMouse = () =>
       app.evaluate(({ BrowserWindow }) => {
         const contents = BrowserWindow.getAllWindows()[0]!.webContents;
         contents.sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
       });
-    return { mock, page, problems, picture, isFullScreen, pressCtrlAlt, catchOpenedFiles, moveMouse, stop };
+    return {
+      mock,
+      page,
+      problems,
+      picture,
+      isFullScreen,
+      pressCtrlAlt,
+      catchOpenedFiles,
+      minimize,
+      isMinimized,
+      openSecondCopy,
+      moveOffScreen,
+      moveMouse,
+      stop,
+    };
   } catch (error) {
     await stop();
     throw error;

@@ -1,5 +1,6 @@
 /**
- * Writes THIRD-PARTY-NOTICES.txt from the installed packages.
+ * Writes THIRD-PARTY-NOTICES.txt from the installed packages, and the text that the
+ * Windows installer shows.
  *
  *   npm run notices
  *
@@ -12,6 +13,7 @@ import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 export const NOTICES_FILE = path.join(ROOT, 'THIRD-PARTY-NOTICES.txt');
+export const INSTALLER_FILE = path.join(import.meta.dirname, 'installer-licence.txt');
 
 interface Component {
   name: string;
@@ -143,7 +145,37 @@ export function buildNotices(): string {
   ].join('\n');
 }
 
+/**
+ * The licence page of the Windows installer. It adds no terms to the MIT License.
+ * Paragraphs are single lines, because the page is narrow and wraps them itself.
+ */
+export function buildInstallerText(): string {
+  const list = [
+    'Electron (MIT) and Chromium (several licences)',
+    ...Object.values(COMPONENTS).map(({ name, licence }) => `${name} (${licence})`),
+    'App icon: Heroicons (MIT) and Material Design Icons (Apache-2.0)',
+  ];
+  return [
+    'Virt Workbench is free, open-source software. You may use, change and share it under the MIT License below.',
+    '',
+    fs.readFileSync(path.join(ROOT, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n').trim(),
+    '',
+    '',
+    'THIRD-PARTY COMPONENTS',
+    '',
+    'These parts were made by others and keep their own licences:',
+    '',
+    ...list.map((item) => `- ${item}`),
+    '',
+    'The full licences and notices, and where to get the source code of noVNC, are in THIRD-PARTY-NOTICES.txt, LICENSE.electron.txt and LICENSES.chromium.html. You will find them in the folder where the program is installed. The first is also in the app, under Help > About and credits > Full licence notices.',
+    '',
+    'Virt Workbench is not affiliated with or endorsed by Proxmox Server Solutions GmbH.',
+    '',
+  ].join('\n');
+}
+
 if (import.meta.main) {
   fs.writeFileSync(NOTICES_FILE, buildNotices());
-  console.log(`Wrote ${path.basename(NOTICES_FILE)}.`);
+  fs.writeFileSync(INSTALLER_FILE, buildInstallerText().replace(/\n/g, '\r\n'));
+  console.log(`Wrote ${path.basename(NOTICES_FILE)} and ${path.basename(INSTALLER_FILE)}.`);
 }

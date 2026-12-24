@@ -1,13 +1,13 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
-import { productName } from './package.json';
+import packageJson from './package.json' with { type: 'json' };
 
 export default defineConfig({
   root: 'src/renderer',
   base: './',
   plugins: [
     react(),
-    { name: 'app-name', transformIndexHtml: (html) => html.replace('%APP_NAME%', productName) },
+    { name: 'app-name', transformIndexHtml: (html) => html.replace('%APP_NAME%', packageJson.productName) },
   ],
   build: {
     outDir: '../../dist/renderer',

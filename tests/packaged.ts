@@ -2,7 +2,7 @@
  * Checks a packaged program against the mock host: sign in, open a VM and a
  * container, and look inside the package for files that must not be there.
  *
- *   npm run dist
+ *   npm run dist        (on Linux: npm run dist:linux)
  *   node tests/packaged.ts
  */
 import assert from 'node:assert/strict';
@@ -16,7 +16,9 @@ import { readServers, SERVERS_FILE } from './live/servers.ts';
 import { startMockHost } from './mockHost.ts';
 import { signIn } from './ui/startApp.ts';
 
-const built = path.resolve('release', 'win-unpacked');
+const windows = process.platform === 'win32';
+const built = path.resolve('release', windows ? 'win-unpacked' : 'linux-unpacked');
+const programName = windows ? 'Virt Workbench.exe' : 'virt-workbench';
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'packaged test-'));
 
 // The package lists its files by name at the start, so a plain search finds them.
@@ -46,6 +48,32 @@ console.log('Package has the licence notices.');
 // Run a copy from a folder with a space in its name, as an installed program may be.
 const folder = path.join(work, 'Virt Workbench');
 fs.cpSync(built, folder, { recursive: true });
+
+// It must stop, and say why, if it is started with the sandbox off.
+const unsafe = spawn(
+  path.join(folder, programName),
+  ['--no-sandbox', `--user-data-dir=${path.join(work, 'unsafe')}`],
+  { stdio: ['ignore', 'ignore', 'pipe'] },
+);
+const unsafeEnded = new Promise((resolve) => unsafe.on('exit', resolve));
+try {
+  await new Promise<void>((resolve, reject) => {
+    let output = '';
+    const timer = setTimeout(() => reject(new Error('It did not stop without the sandbox.')), 20_000);
+    unsafe.stderr.on('data', (data) => {
+      output += String(data);
+      if (!output.includes('cannot start safely')) return;
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  console.log('Program refuses to start without the sandbox.');
+} finally {
+  // Its message stays open until someone closes it.
+  unsafe.kill();
+  await unsafeEnded;
+}
+
 const port = await new Promise<number>((resolve) => {
   const probe = net.createServer().listen(0, '127.0.0.1', () => {
     const { port: free } = probe.address() as AddressInfo;
@@ -54,7 +82,7 @@ const port = await new Promise<number>((resolve) => {
 });
 const mock = await startMockHost();
 const program = spawn(
-  path.join(folder, 'Virt Workbench.exe'),
+  path.join(folder, programName),
   [`--remote-debugging-port=${port}`, `--user-data-dir=${path.join(work, 'profile')}`],
   { stdio: 'ignore' },
 );

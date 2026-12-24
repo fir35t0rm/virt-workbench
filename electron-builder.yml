@@ -1,4 +1,6 @@
-# Makes the Windows programs in release/:  npm run dist
+# Makes the programs in release/
+#   On Windows:  npm run dist
+#   On Linux:    npm run dist:linux
 appId: virt-workbench.prototype
 copyright: Copyright © 2026 Harry Cox
 directories:
@@ -36,6 +38,27 @@ nsis:
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  # build/installer.nsh adds the welcome and licence pages, and makes the Start menu folder.
+  createStartMenuShortcut: false
+  # Only needed for apps that update themselves. If it is on, electron-builder also compares the
+  # installer with a larger archive that is no longer inside it, and stops.
+  differentialPackage: false
 
 portable:
   artifactName: Virt-Workbench-Portable-${version}.${ext}
+
+linux:
+  target: AppImage
+  category: Network;RemoteAccess
+  syncDesktopName: true
+  # For the window, because an AppImage has no menu entry to take its icon from.
+  extraResources:
+    - from: build/icon.png
+      to: icon.png
+
+# The default (0.0.0) turns the sandbox off in the menu entry, and needs the old FUSE 2 library.
+toolsets:
+  appimage: 1.0.3
+
+appImage:
+  artifactName: Virt-Workbench-${version}.${ext}

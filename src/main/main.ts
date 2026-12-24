@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   Menu,
   nativeTheme,
@@ -360,15 +361,18 @@ function registerHandlers(): void {
 }
 
 function createWindow(): void {
-  // For running from the source. A packaged program carries its own icon, so the file is not in it.
-  const icon = path.join(app.getAppPath(), 'build', 'icon.png');
+  // Not in the Windows package, because the program there has its own icon.
+  const icon = app.isPackaged
+    ? path.join(process.resourcesPath, 'icon.png')
+    : path.join(app.getAppPath(), 'build', 'icon.png');
+  const hasIcon = fs.existsSync(icon);
   window = new BrowserWindow({
     width: 1200,
     height: 800,
     minWidth: 800,
     minHeight: 560,
     title: app.getName(),
-    ...(fs.existsSync(icon) && { icon }),
+    ...(hasIcon && { icon }),
     // Shown until the screens load. The same as --bg in styles.css.
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1d21' : '#f4f5f7',
     webPreferences: {
@@ -378,6 +382,13 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
+  if (process.platform === 'linux' && hasIcon) {
+    // An AppImage has no menu entry for the taskbar to take an icon from. Wayland ignores one
+    // that is set before the window is on screen.
+    const setIcon = () => window?.setIcon(icon);
+    setIcon();
+    window.on('show', setIcon);
+  }
   window.on('enter-full-screen', () => send('window:fullScreen', true));
   window.on('leave-full-screen', () => send('window:fullScreen', false));
   window.webContents.on('input-event', () => idle.activity());
@@ -404,7 +415,40 @@ app.on('web-contents-created', (_event, contents) => {
 
 app.on('window-all-closed', () => app.quit());
 
+/**
+ * An AppImage starts without the sandbox if the system blocks it. The app relies on the sandbox
+ * to contain a harmful server or console, so it stops instead. Only packaged programs are
+ * checked, because test tools turn the sandbox off themselves.
+ */
+function stopIfNotSandboxed(): boolean {
+  if (!app.isPackaged || !app.commandLine.hasSwitch('no-sandbox')) return false;
+  const title = `${app.getName()} cannot start safely`;
+  const message =
+    'The sandbox that protects your computer from a harmful server or console is turned off.' +
+    (process.platform === 'linux'
+      ? '\n\nYour system may be blocking "unprivileged user namespaces", which the sandbox needs. ' +
+        'Ask whoever manages this computer to allow them for this app.'
+      : '\n\nStart the app without the --no-sandbox option.');
+  console.error(`${title}. ${message}`);
+  dialog.showErrorBox(title, message);
+  app.exit(1);
+  return true;
+}
+
+// Two copies would share one settings folder. The second would wait seconds for files the first
+// has open, and each could overwrite what the other saved.
+const isOnlyCopy = app.requestSingleInstanceLock();
+if (!isOnlyCopy) {
+  console.log(`${app.getName()} is already open.`);
+  app.quit();
+}
+app.on('second-instance', () => {
+  if (window?.isMinimized()) window.restore();
+  window?.focus();
+});
+
 void app.whenReady().then(() => {
+  if (!isOnlyCopy || stopIfNotSandboxed()) return;
   // The screens need no browser permissions. This also keeps the console away
   // from the PC's clipboard until the app offers that as a choice.
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, done) => done(false));

@@ -150,11 +150,20 @@ test('the bar slides away and returns at the top edge', async () => {
     const box = (await fullBar().boundingBox())!;
     return box.y + box.height;
   };
-  await page.mouse.move(400, 400);
-  await eventually(async () => assert.ok((await bottom()) < 8));
+  // Points again on every try, because moving the PC's real mouse takes over from this one.
+  const pointAt = async (x: number, y: number) => {
+    await page.mouse.move(x, y);
+    await page.waitForTimeout(200);
+  };
+  await eventually(async () => {
+    await pointAt(400, 400);
+    assert.ok((await bottom()) < 8);
+  });
   const { width } = await page.evaluate(() => ({ width: innerWidth }));
-  await page.mouse.move(width / 2, 1);
-  await eventually(async () => assert.ok((await bottom()) > 30));
+  await eventually(async () => {
+    await pointAt(width / 2, 1);
+    assert.ok((await bottom()) > 30);
+  });
   await page.mouse.move(400, 400);
 });
 

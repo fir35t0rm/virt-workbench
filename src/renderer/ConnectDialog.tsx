@@ -244,7 +244,7 @@ function CertificateReview({ check, busy, onAccept, onCancel }: ReviewProps) {
       <p>
         {changed
           ? 'This is not the certificate you accepted before. It may have been renewed, or something may be intercepting the connection. Check with whoever runs the host before you continue.'
-          : 'This PC does not trust the certificate. Compare the fingerprint with the one shown on the host before you accept it.'}
+          : 'The app could not verify this certificate. Compare the fingerprint with the one shown on the host before you accept it.'}
       </p>
       <dl>
         <dt>Host</dt>

@@ -4,7 +4,7 @@
 
 Virt Workbench is a desktop app for working with the virtual machines (VMs) and containers on your Proxmox VE servers. It lists them in a sidebar and opens their consoles in tabs, so you don't need a browser window for each one. If you have used VMware Workstation Pro, the layout will feel familiar.
 
-> **Early version (0.1.0).** You can use it for consoles and power control, but it is still being built and has had no independent security review. Try it on a test server first.
+> **Early version (0.1.0).** You can use it for consoles and power control, but it is still being built and has had no independent security review. Try it on a test server first and USE IT AT YOUR OWN RISK.
 >
 > **Made with AI.** The code was written by Claude Opus 5.6, an AI model from Anthropic. [Read more](#how-ai-was-used).
 
@@ -24,41 +24,110 @@ Virt Workbench is a desktop app for working with the virtual machines (VMs) and 
 - Signs you out when you stop using it
 - Has light and dark modes
 
-**Not available yet:** SPICE consoles, changing VM settings, snapshots and backups. Security keys (WebAuthn) and single sign-on (OpenID Connect) are not supported.
+**Not available yet:** SPICE consoles, changing VM settings, snapshots and backups. Security keys (WebAuthn) and single sign-on (OpenID Connect) are not supported. PVE Cluster Environments and Proxmox Datacenter Manager platforms have not been tested. 
 
 ## What you need
 
 - A Proxmox VE server that your computer can reach, usually on port 8006. The app is developed against version 9.3.
 - An account on that server with [the right permissions](#permissions).
-- Windows 11. Linux is planned, but the app has not been tested there yet.
-- [Node.js](https://nodejs.org) 22.18 or later, to run or build the app.
+- A computer that meets these requirements:
+
+| System | Version | Tested on |
+| --- | --- | --- |
+| Windows | Windows 10 or 11, 64-bit | Windows 11 |
+| Linux | A current 64-bit version of a major distribution, such as Ubuntu, Fedora, Debian or Arch | CachyOS with KDE Plasma 6.8 |
+| macOS | macOS 13 (Ventura) or later | Not tested yet. You can only [run it from the source code](#build-it-yourself) |
+
+Allow about 400 MB of disk space for the app.
 
 ## Install
 
-There is no ready-made download yet, so you run the app from its source code.
+> **There is no download yet.** The first release is still being prepared, and will appear on the [Releases page](https://github.com/fir35t0rm/virt-workbench/releases). Until then, [build it yourself](#build-it-yourself). That gives you the same files, so the steps below work for those too.
+
+| File | For |
+| --- | --- |
+| `Virt-Workbench-Setup-0.1.0.exe` | Windows, installed like other programs |
+| `Virt-Workbench-Portable-0.1.0.exe` | Windows, without installing |
+| `Virt-Workbench-0.1.0.AppImage` | Linux |
+
+These files are for Intel and AMD (x64) processors.
+
+The Windows programs are not signed, so Windows may show **Windows protected your PC**. If you got the file from this repository or built it yourself, select **More info**, then **Run anyway**.
+
+### Windows installer
+
+1. Open `Virt-Workbench-Setup-0.1.0.exe`.
+2. Select **Next** on the welcome page. Then read the licence and select **I Agree**.
+3. Choose who to install it for. If you choose only yourself, you don't need an administrator.
+4. Choose the folder and select **Install**. If you are installing for everyone, Windows asks for an administrator at this point.
+5. When it has finished, open **Virt Workbench** from its folder in the Start menu.
+
+To remove it, go to **Settings > Apps > Installed apps**. You can also right-click it in the Start menu and select **Uninstall**. The installer adds an uninstall shortcut too, but Windows 11 may not show it.
+
+### Windows portable version
+
+Put `Virt-Workbench-Portable-0.1.0.exe` in any folder and open it. It unpacks itself each time, so it takes longer to start than the installed version.
+
+To remove it, delete the file.
+
+### Linux AppImage
+
+1. Open a terminal in the folder that holds the file.
+2. Allow the file to run, then open it:
+
+   ```bash
+   chmod +x Virt-Workbench-0.1.0.AppImage
+   ./Virt-Workbench-0.1.0.AppImage
+   ```
+
+An AppImage does not add itself to your app menu. To remove it, delete the file. If it doesn't start, see [If something goes wrong](#if-something-goes-wrong).
+
+### Open it once
+
+Only one copy of the app can be open at a time. If you open it again, you go back to the window you already have. You can connect to several servers in that window.
+
+### Your settings
+
+Every version keeps its settings in your user account, so they stay when you update or remove the app. To clear them, close the app and delete this folder:
+
+- Windows: `%APPDATA%\Virt Workbench`
+- Linux: `~/.config/Virt Workbench`
+
+## Build it yourself
+
+You need [Node.js](https://nodejs.org) 22.18 or later, and about 1 GB of free disk space.
 
 1. Download this repository with **Code > Download ZIP** and unzip it, or clone it with Git.
 2. Open a terminal in the folder.
-3. Run:
+3. Install the parts it needs:
 
    ```bash
    npm install
-   npm start
    ```
 
-The first run also downloads Electron, which can take a few minutes. After that, `npm start` is all you need.
+Don't use `sudo` for these commands. It isn't needed, and it can stop later builds from working.
 
-### Make a Windows program
+### Run it from the source code
 
-To get a program that opens without a terminal, run:
+This works the same way on Windows, Linux and macOS, but has not been tested on macOS:
 
 ```bash
-npm run dist
+npm start
 ```
 
-This puts an installer and a portable version in the `release` folder. They are not signed, so Windows may warn you about an unknown publisher.
+The first run also downloads Electron, which can take a few minutes.
 
-To use your own icon, replace `build/icon.png` with a picture of at least 256 by 256 pixels.
+### Make a program
+
+Build on the system that the program is for. The files go in the `release` folder.
+
+| System | Command | Makes |
+| --- | --- | --- |
+| Windows | `npm run dist` | The installer and the portable version |
+| Linux | `npm run dist:linux` | The AppImage |
+| macOS | Not set up yet | Use `npm start` for now |
+
+To use your own icon, replace `build/icon.png` with a picture of 512 by 512 pixels.
 
 ## Use it
 
@@ -66,7 +135,7 @@ To use your own icon, replace `build/icon.png` with a picture of at least 256 by
 
 1. Select **Connect to a server**.
 2. Enter the server's address, such as `pve.example.local`. Add the port if it is not 8006.
-3. If your computer does not trust the server's certificate, the app shows its fingerprint. [Compare it with the server's](#check-a-certificate), then select **Accept and remember**.
+3. If the app can't verify the server's certificate, it shows the fingerprint. [Compare it with the server's](#check-a-certificate), then select **Accept and remember**.
 4. Enter your user name without the realm, so `jsmith` and not `jsmith@pve`. Enter your password and choose your realm.
 5. Select **Sign in**. If your account uses two-factor authentication, enter your code when asked.
 
@@ -131,11 +200,12 @@ Avoid using `root@pam` for everyday work.
 
 - Passwords, codes and sign-in tickets are never saved to disk.
 - The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember my user name for this host**.
-- It sends nothing to a server until your computer trusts the certificate or you have accepted its fingerprint. It warns you if an accepted certificate changes later.
+- It sends nothing to a server until it has verified the certificate or you have accepted its fingerprint. It warns you if an accepted certificate changes later.
+- It verifies certificates against its own built-in list of public certificate authorities, not your computer's list. If your organisation runs its own authority, you will be asked to check the fingerprint, even if your web browser accepts the certificate.
 
 ### Check a certificate
 
-Many Proxmox VE servers use a certificate that your computer does not know. To check that you have reached the right server:
+Many Proxmox VE servers use a certificate that the app can't verify. To check that you have reached the right server:
 
 1. Open the Proxmox VE web page, from a computer and network you trust.
 2. Select the node, then **System > Certificates**.
@@ -150,6 +220,8 @@ Many Proxmox VE servers use a certificate that your computer does not know. To c
 | No guests are listed | Ask your administrator for `VM.Audit` on the guests you need. |
 | A power button is greyed out | Point to it to see the reason. |
 | The console is black | The guest's display may be asleep. Select the console and press a key. |
+| Linux: the AppImage mentions FUSE | Install your distribution's `fuse3` package. Or start the file with `--appimage-extract-and-run` after its name. |
+| Linux: the app says it cannot start safely | Your system is blocking the sandbox that protects your computer. Ubuntu 24.04 and later do this by default. Ask whoever manages the computer to allow "unprivileged user namespaces" for the app. |
 | The app says the certificate has changed | It may have been renewed. Check with whoever runs the server before you accept it. |
 
 ## For developers

@@ -47,7 +47,7 @@ servers:
     vmid:
       - 205
       - 206
-    # Only for a certificate this PC does not trust, or when connecting by IP
+    # Only for a certificate the app cannot verify, or when connecting by IP
     # address. In the Proxmox web page, choose the node, then System, then
     # Certificates. Copy the fingerprint of pveproxy-ssl.pem if it is listed,
     # or of pve-ssl.pem if not. Do not use pve-root-ca.pem.
