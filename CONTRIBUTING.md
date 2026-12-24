@@ -77,6 +77,8 @@ If it is approved:
 2. Add it to `scripts/notices.ts` if it ships with the app.
 3. Run `npm run notices` and commit the updated `THIRD-PARTY-NOTICES.txt`.
 
+The `overrides` in `package.json` make electron-builder use newer versions of three packages, because the ones it asks for have known security problems. Only the build uses them, not the app. When you update electron-builder, check with `npm audit` whether they are still needed. They would stop npm from compiling native add-ons, which this project does not have.
+
 For icons and pictures, say where they came from and which licence they use. Don't use the Proxmox logo.
 
 ## Using AI

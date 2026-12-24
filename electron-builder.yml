@@ -6,6 +6,10 @@ copyright: Copyright © 2026 Harry Cox
 directories:
   output: release
 
+# The app does not update itself. Without this, files for updates are added, but only when the
+# build can see the .git folder.
+publish: null
+
 # Only what is listed here goes in, so test files and passwords cannot.
 # Everything except ws is already bundled into dist.
 files:
