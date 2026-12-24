@@ -1,4 +1,4 @@
-# Virt Workbench
+# <img src="build/icon.png" alt="" width="40" height="40" align="center"> Virt Workbench
 
 **for Proxmox Virtual Environment**
 
@@ -58,7 +58,7 @@ npm run dist
 
 This puts an installer and a portable version in the `release` folder. They are not signed, so Windows may warn you about an unknown publisher.
 
-Your build will have the standard Electron icon, because the app's own icon [can't be shared here](#licence-and-credits). To use another one, save it as `build/icon.png`, at least 256 by 256 pixels.
+To use your own icon, replace `build/icon.png` with a picture of at least 256 by 256 pixels.
 
 ## Use it
 
@@ -191,6 +191,13 @@ AI-written code can contain mistakes that are easy to miss. Look through the cod
 
 Virt Workbench uses [Electron](https://www.electronjs.org), [noVNC](https://novnc.com), [xterm.js](https://xtermjs.org), [React](https://react.dev) and [ws](https://github.com/websockets/ws). Their versions, licences and authors are listed in the app under **Help > About and credits**, and their full licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 
-App icon: <a href="https://www.flaticon.com/free-icons/workbench" title="workbench icons">Workbench icons created by Talha Dogar - Flaticon</a> ([original](https://www.flaticon.com/free-icon/computer_4042264)). It is used under Flaticon's free licence and is not covered by the MIT License. That licence does not allow sharing the icon file, so it is not in this repository.
+The app icon ([build/icon.png](build/icon.png)) was made by Harry Cox from two open-source icons, found through [Iconstack](https://iconstack.io). Both were resized, recoloured and joined together:
+
+| Part | Original | From | Licence |
+| --- | --- | --- | --- |
+| Monitor | [computer-desktop](https://github.com/tailwindlabs/heroicons/blob/v2.2.0/optimized/24/solid/computer-desktop.svg) (solid) | [Heroicons](https://heroicons.com) by Tailwind Labs | MIT |
+| Bench | [bench](https://pictogrammers.com/library/mdi/icon/bench/), also made thicker | [Material Design Icons](https://pictogrammers.com/library/mdi/) by Pictogrammers | Apache 2.0 |
+
+The MIT License for Virt Workbench does not replace these licences. If you reuse the icon, keep both notices.
 
 This project is not affiliated with or endorsed by Proxmox Server Solutions GmbH. Proxmox is a registered trademark of Proxmox Server Solutions GmbH.

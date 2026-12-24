@@ -93,12 +93,16 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
         </tbody>
       </table>
       <p className="muted">Electron includes Chromium {about.chromium}.</p>
-      {/* The wording that Flaticon asks for. Its licence requires this credit. */}
       <p>
-        App icon:{' '}
-        <button type="button" className="link" onClick={() => void window.api.openLink('icon')}>
-          Workbench icons created by Talha Dogar - Flaticon
-        </button>
+        App icon by Harry Cox, made from{' '}
+        <button type="button" className="link" onClick={() => void window.api.openLink('monitorIcon')}>
+          “computer-desktop” by Heroicons
+        </button>{' '}
+        (MIT) and{' '}
+        <button type="button" className="link" onClick={() => void window.api.openLink('benchIcon')}>
+          “bench” by Material Design Icons
+        </button>{' '}
+        (Apache-2.0).
       </p>
       <div className="actions">
         <button type="button" onClick={() => void window.api.openLink('notices')}>

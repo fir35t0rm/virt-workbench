@@ -233,7 +233,7 @@ test('About shows the credits', async () => {
   await item('About and credits').click();
   const about = page.getByRole('dialog');
   const text = (await about.textContent()) ?? '';
-  for (const part of ['© 2026 Harry Cox', 'github.com/fir35t0rm', 'Virt Workbench', 'Version 0.1.0', 'noVNC 1.7.0', 'MPL-2.0', 'Electron 45.', 'Not affiliated', 'Talha Dogar - Flaticon', 'Claude Opus 5.6']) {
+  for (const part of ['© 2026 Harry Cox', 'github.com/fir35t0rm', 'Virt Workbench', 'Version 0.1.0', 'noVNC 1.7.0', 'MPL-2.0', 'Electron 45.', 'Not affiliated', '“computer-desktop” by Heroicons (MIT)', '“bench” by Material Design Icons (Apache-2.0)', 'Claude Opus 5.6']) {
     assert.ok(text.includes(part), part);
   }
   await running.picture('about');

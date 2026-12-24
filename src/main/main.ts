@@ -49,7 +49,8 @@ const pageUrl = pathToFileURL(pageFile).href;
 const LINKS: Record<Exclude<Link, 'notices'>, string> = {
   docs: 'https://pve.proxmox.com/pve-docs/',
   author: 'https://github.com/fir35t0rm',
-  icon: 'https://www.flaticon.com/free-icons/workbench',
+  monitorIcon: 'https://github.com/tailwindlabs/heroicons/blob/v2.2.0/optimized/24/solid/computer-desktop.svg',
+  benchIcon: 'https://pictogrammers.com/library/mdi/icon/bench/',
 };
 /** Pressed with Ctrl+Alt. */
 const SHORTCUTS: Record<string, Shortcut | undefined> = {
@@ -359,7 +360,7 @@ function registerHandlers(): void {
 }
 
 function createWindow(): void {
-  // A packaged program carries its own icon. The file is not in the repository: see README.md.
+  // For running from the source. A packaged program carries its own icon, so the file is not in it.
   const icon = path.join(app.getAppPath(), 'build', 'icon.png');
   window = new BrowserWindow({
     width: 1200,

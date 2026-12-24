@@ -96,7 +96,7 @@ export type ConsoleEvent =
 /** Ctrl+Alt+Enter and Ctrl+Alt+Ins, as in VMware Workstation. */
 export type Shortcut = 'fullScreen' | 'ctrlAltDel';
 
-export type Link = 'docs' | 'author' | 'icon' | 'notices';
+export type Link = 'docs' | 'author' | 'monitorIcon' | 'benchIcon' | 'notices';
 
 export interface AboutInfo {
   name: string;

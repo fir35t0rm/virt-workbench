@@ -61,6 +61,11 @@ const COMPONENTS: Record<string, Component> = {
 
 const LINE = '='.repeat(80);
 
+/** Licences of parts that are not npm packages, kept beside this file. */
+function licenceText(file: string): string {
+  return fs.readFileSync(path.join(import.meta.dirname, file), 'utf8').replace(/\r\n/g, '\n').trim();
+}
+
 export function buildNotices(): string {
   const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8')) as {
     packages: Record<string, { version: string; license?: string; dev?: boolean }>;
@@ -101,9 +106,6 @@ export function buildNotices(): string {
     'Electron (MIT) and Chromium come with the program. Their notices are in',
     'LICENSE.electron.txt and LICENSES.chromium.html, in the same folder as this file.',
     '',
-    'App icon, if your copy has it: Workbench icons created by Talha Dogar - Flaticon',
-    "https://www.flaticon.com/free-icons/workbench, under Flaticon's free licence.",
-    '',
     ...sections,
     LINE,
     'Elevate (elevate.exe)',
@@ -115,7 +117,28 @@ export function buildNotices(): string {
     '',
     'A small helper that electron-builder adds to Windows programs. The app does not use it.',
     '',
-    fs.readFileSync(path.join(import.meta.dirname, 'elevate-licence.txt'), 'utf8').replace(/\r\n/g, '\n').trim(),
+    licenceText('elevate-licence.txt'),
+    '',
+    LINE,
+    'App icon: monitor',
+    'Licence: MIT',
+    'Source: https://github.com/tailwindlabs/heroicons/blob/v2.2.0/optimized/24/solid/computer-desktop.svg',
+    '',
+    'The app icon (build/icon.png in the source code) was made by Harry Cox from two icons, found',
+    'through Iconstack (https://iconstack.io). The monitor is "computer-desktop" (solid) from',
+    'Heroicons. Changed: resized, recoloured and joined to the bench.',
+    '',
+    licenceText('heroicons-licence.txt'),
+    '',
+    LINE,
+    'App icon: bench',
+    'Licence: Apache-2.0',
+    'Source: https://github.com/Templarian/MaterialDesign/blob/master/svg/bench.svg',
+    '',
+    'The bench is "bench" from Material Design Icons by Pictogrammers. Changed: made thicker,',
+    'resized, recoloured and joined to the monitor.',
+    '',
+    licenceText('apache-2.0-licence.txt'),
     '',
   ].join('\n');
 }

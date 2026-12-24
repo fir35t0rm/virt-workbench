@@ -4,9 +4,6 @@ release/
 test-results/
 *.log
 
-# The app icon. Its licence allows use in the app, but not offering the file for download.
-build/icon.*
-
 # Real passwords for test servers belong outside this folder (see tests/live/test-servers.example.yaml).
 # This blocks them if a copy ends up here. Only the example is safe to share.
 test-servers*
