@@ -68,7 +68,9 @@ To remove it, go to **Settings > Apps > Installed apps**. You can also right-cli
 
 Put `Virt-Workbench-Portable-0.1.0.exe` in any folder and open it. It unpacks itself each time, so it takes longer to start than the installed version.
 
-To remove it, delete the file.
+It keeps its settings beside it, in a folder called `Virt-Workbench-Portable-Data`. To move it to another place or computer, move both. The folder holds your server addresses, accepted certificates and any remembered user names, but never passwords. Look after it as you would the servers' details.
+
+To remove it, delete the file and the folder.
 
 ### Linux AppImage
 
@@ -84,14 +86,16 @@ An AppImage does not add itself to your app menu. To remove it, delete the file.
 
 ### Open it once
 
-Only one copy of the app can be open at a time. If you open it again, you go back to the window you already have. You can connect to several servers in that window.
+Only one copy of the app can be open at a time. If you open it again, you go back to the window you already have. On some Linux desktops, that window is highlighted in the taskbar instead. You can connect to several servers in that window. The installed and portable versions count as separate apps.
 
 ### Your settings
 
-Every version keeps its settings in your user account, so they stay when you update or remove the app. To clear them, close the app and delete this folder:
+The installed version and the AppImage keep their settings in your user account, so they stay when you update or remove the app. To clear them, close the app and delete this folder:
 
 - Windows: `%APPDATA%\Virt Workbench`
 - Linux: `~/.config/Virt Workbench`
+
+The Windows portable version uses its own `Virt-Workbench-Portable-Data` folder instead. If it can't save there, such as on a read-only drive, it uses the Windows folder above.
 
 ## Build it yourself
 

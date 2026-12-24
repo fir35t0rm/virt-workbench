@@ -34,6 +34,10 @@ test('starts a stopped VM from the toolbar and opens its console', async () => {
   assert.match((await guest(104).textContent()) ?? '', /running/);
 });
 
+test('a server with one node does not name it', async () => {
+  await guest(101).getByText('VM · running', { exact: true }).waitFor();
+});
+
 test('right-click offers the actions, and Cancel does nothing', async () => {
   await guest(101).click({ button: 'right' });
   assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(), [

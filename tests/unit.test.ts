@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { formatAddress, parseHostAddress } from '../src/main/address.ts';
 import { IdleTimer } from '../src/main/idle.ts';
 import { hasPrivilege } from '../src/main/permissions.ts';
+import { portableDataFolder } from '../src/main/portable.ts';
 import { Settings } from '../src/main/settings.ts';
 import { inputFrame, readLoginReply, resizeFrame } from '../src/main/terminal.ts';
 
@@ -99,5 +100,22 @@ test('keeps the theme between runs, and ignores a damaged one', () => {
     assert.equal(damaged.idleMinutes, 60);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('the portable version keeps its data beside it, or says that it cannot', () => {
+  const place = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-'));
+  try {
+    const data = path.join(place, 'Virt-Workbench-Portable-Data');
+    assert.equal(portableDataFolder(place, 'Virt Workbench'), data);
+    // Nothing is left from checking the folder, and what is in it stays.
+    fs.writeFileSync(path.join(data, 'hosts.json'), '{}');
+    assert.equal(portableDataFolder(place, 'Virt Workbench'), data);
+    assert.deepEqual(fs.readdirSync(data), ['hosts.json']);
+
+    fs.writeFileSync(path.join(place, 'Other-Portable-Data'), 'a file in the way');
+    assert.equal(portableDataFolder(place, 'Other'), null);
+  } finally {
+    fs.rmSync(place, { recursive: true, force: true });
   }
 });

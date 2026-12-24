@@ -74,6 +74,8 @@ function ServerGroup({ session, ...props }: Props & { session: Session }) {
     const text = `${guest.vmid} ${guest.name}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
+  // The node says nothing new unless the server is a cluster.
+  const showNode = new Set(guests?.map((guest) => guest.node)).size > 1;
   // A match must not stay hidden in a folded group.
   const open = words.length > 0 || !props.folded[address];
 
@@ -129,6 +131,7 @@ function ServerGroup({ session, ...props }: Props & { session: Session }) {
                     </span>
                     <span className="muted">
                       {guest.type === 'lxc' ? 'CT' : 'VM'} · {busy ?? guest.status}
+                      {showNode && ` · ${guest.node}`}
                     </span>
                   </button>
                 </li>

@@ -46,6 +46,9 @@ nsis:
 
 portable:
   artifactName: Virt-Workbench-Portable-${version}.${ext}
+  # Unpacks to a new folder each time. Otherwise a second copy deletes files that the first is
+  # using. (The documentation says false for this, but the code needs true.)
+  unpackDirName: true
 
 linux:
   target: AppImage

@@ -402,7 +402,10 @@ button.link {
 
 .guest .muted {
   grid-column: 2;
+  overflow: hidden;
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .guest .name {

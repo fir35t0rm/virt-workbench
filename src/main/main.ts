@@ -32,6 +32,7 @@ import type {
 import { IDLE_CHOICES, THEMES, type Preferences } from '../shared/preferences.ts';
 import { formatAddress, parseHostAddress, type HostTarget } from './address.ts';
 import { IdleTimer } from './idle.ts';
+import { portableDataFolder } from './portable.ts';
 import { PveClient } from './pveClient.ts';
 import { Settings } from './settings.ts';
 import {
@@ -433,6 +434,14 @@ function stopIfNotSandboxed(): boolean {
   dialog.showErrorBox(title, message);
   app.exit(1);
   return true;
+}
+
+// Set by the Windows portable version to the folder that its .exe is in. This comes before
+// anything that uses the settings folder.
+const portableProgram = app.isPackaged && process.env.PORTABLE_EXECUTABLE_DIR;
+if (portableProgram) {
+  const data = portableDataFolder(portableProgram, app.getName());
+  if (data) app.setPath('userData', data);
 }
 
 // Two copies would share one settings folder. The second would wait seconds for files the first

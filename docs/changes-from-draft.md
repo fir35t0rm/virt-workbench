@@ -4,7 +4,7 @@ The [concept draft](concept-draft.md) is the original plan, version 0.13 of 23 D
 
 *Made with AI: the decisions are Harry Cox's. Claude Opus 5.6, an AI model from Anthropic, wrote this page.*
 
-**To add a change:** put a new row at the bottom of the right table, with the date. If a decision changes again, add another row and leave the old one, so that the history stays.
+**To add a change:** put a new row at the bottom of the right table, with the date. If a decision changes again, add another row and leave the old one, so that the history stays. When something in the last table is built, take it out of there.
 
 The only thing added to the draft after it was finished is the line at the top that credits Claude Sonnet 5.6.
 
@@ -25,6 +25,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 24 Dec 2026 | Test on CachyOS first, then Windows | Windows came first. CachyOS followed on the same day | Development is on a Windows PC |
 | 24 Dec 2026 | A session starts with **Connect to server** | The app opens to an empty workspace and never forces a sign-in | VMware Workstation Pro works this way |
 | 24 Dec 2026 | Validate host certificates | The same, but only against the app's own built-in list of authorities, not the computer's. For any other certificate, the user compares the fingerprint | This is how it was built. Using the computer's list as well could come later |
+| 24 Dec 2026 | Show the node of each guest in the lists | The sidebar shows it only when a server has guests on more than one node | With one node, it says nothing new |
 
 ## Added since the draft
 
@@ -41,6 +42,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 24 Dec 2026 | Windows installer and a portable version. The installer can install for one user or for everyone, and the uninstaller can also delete the user's settings | The draft mentions installers without details |
 | 24 Dec 2026 | Only one copy of the app can be open | Two copies shared one settings folder. The second was slow to start, and each could overwrite the other's settings |
 | 24 Dec 2026 | A packaged app stops if its sandbox is off | Linux can turn the sandbox off without saying so |
+| 24 Dec 2026 | The portable version keeps its settings in a folder beside it, separate from the installed version | They should move with it, and not be left behind on other computers |
 
 ## Not considered in the draft
 
@@ -52,7 +54,6 @@ The only thing added to the draft after it was finished is the line at the top t
 
 ### Known and expected gaps with clusters
 
-- The sidebar does not show which node a guest is on.
 - If you connect to two nodes of the same cluster, every guest is listed twice.
 - If the node you signed in to goes down, the connection is lost, even if other nodes are still running.
 - After a guest moves to another node, its console is expected to close. **Reconnect** then works once the list has been refreshed, which happens every 5 seconds.
@@ -61,7 +62,6 @@ The only thing added to the draft after it was finished is the line at the top t
 
 | Item | Draft section |
 | --- | --- |
-| Show the node of each guest | F2, Listings |
 | Sort the lists | Listings |
 | SPICE consoles | Console viewer selection |
 | View and change settings and hardware | F5 to F8 |

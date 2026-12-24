@@ -52,6 +52,7 @@ Report these somewhere else:
 - The code was written by AI and may contain mistakes that are easy to miss. [Read more](README.md#how-ai-was-used).
 - The programs are not signed, so your system can't confirm who made them. Only use a copy from this repository, or build it yourself.
 - Server addresses, realms and accepted fingerprints are saved on your computer without encryption. So is your user name, if you choose to have it remembered.
+- The Windows portable version keeps those details in a folder beside it. Anyone who can change that folder could also change which certificates the app accepts, so don't keep it where other people can write to it.
 - The app verifies certificates against its own built-in list of public certificate authorities, not your computer's list. For any other certificate, it relies on you to compare the fingerprint.
 - The app can do anything your Proxmox VE account allows. Use an account with only [the privileges it needs](README.md#permissions), not `root@pam`.
 

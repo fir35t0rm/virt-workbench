@@ -13,7 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium, type Browser } from 'playwright';
 import { readServers, SERVERS_FILE } from './live/servers.ts';
-import { startMockHost } from './mockHost.ts';
+import { PASSWORD, startMockHost } from './mockHost.ts';
 import { signIn } from './ui/startApp.ts';
 
 const windows = process.platform === 'win32';
@@ -81,10 +81,11 @@ const port = await new Promise<number>((resolve) => {
   });
 });
 const mock = await startMockHost();
+// Started in the way that the Windows portable version starts it, which says where its .exe is.
 const program = spawn(
   path.join(folder, programName),
   [`--remote-debugging-port=${port}`, `--user-data-dir=${path.join(work, 'profile')}`],
-  { stdio: 'ignore' },
+  { stdio: 'ignore', env: { ...process.env, PORTABLE_EXECUTABLE_DIR: work } },
 );
 const ended = new Promise((resolve) => program.on('exit', resolve));
 
@@ -111,6 +112,9 @@ try {
   await page.locator('[data-panel="201"]').getByText('dns-01 login:').waitFor();
   assert.deepEqual(problems, []);
   console.log('Program starts, signs in, and opens a VM and a container.');
+  const saved = fs.readFileSync(path.join(work, 'Virt-Workbench-Portable-Data', 'hosts.json'), 'utf8');
+  assert.ok(saved.includes(String(mock.target.port)) && !saved.includes(PASSWORD));
+  console.log('Portable version keeps its settings beside it.');
   console.log('PASS');
 } finally {
   await browser?.close().catch(() => {});

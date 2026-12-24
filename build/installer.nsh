@@ -240,7 +240,7 @@
       ${NSD_Check} $settingsBox
     ${endIf}
     ${NSD_OnClick} $settingsBox un.settingsBoxClicked
-    ${NSD_CreateLabel} 12u 76u 288u 30u "This removes your saved servers, remembered user names, accepted certificates and preferences. The portable version uses them too. It does not affect anything on your servers."
+    ${NSD_CreateLabel} 12u 76u 288u 30u "This removes your saved servers, remembered user names, accepted certificates and preferences. It does not affect the portable version, or anything on your servers."
     Pop $0
 
     # Set here because electron-builder's page comes next, even though it is skipped.

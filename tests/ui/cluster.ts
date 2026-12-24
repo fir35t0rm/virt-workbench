@@ -47,6 +47,13 @@ test('one connection lists the guests of both nodes, once each', async () => {
   );
 });
 
+test('the sidebar shows the node of each guest', async () => {
+  await guest(101).getByText('VM · running · n1', { exact: true }).waitFor();
+  await guest(104).getByText('VM · running · n2', { exact: true }).waitFor();
+  await guest(201).getByText('CT · running · n2', { exact: true }).waitFor();
+  await running.picture('cluster');
+});
+
 test('each console goes to the node that holds its guest', async () => {
   for (const vmid of [101, 104, 201]) {
     await guest(vmid).click();
@@ -72,13 +79,9 @@ test('a guest that has moved to the other node can be used again', async () => {
   const reconnect = panel(104).getByRole('button', { name: 'Reconnect' });
   await reconnect.waitFor();
   await refresh();
-  // Until the new list arrives, the app asks the old node and is refused.
-  const deadline = Date.now() + 10_000;
-  while (!(await panel(104).locator('[data-state=connected]').isVisible())) {
-    assert.ok(Date.now() < deadline, (await panel(104).textContent()) ?? '');
-    if (await reconnect.isVisible()) await reconnect.click();
-    await page.waitForTimeout(200);
-  }
+  await guest(104).getByText('VM · running · n1', { exact: true }).waitFor();
+  await reconnect.click();
+  await connected(104);
   assert.equal(mock.screens.at(-1)!.node, 'n1');
 
   await power(104, 'Stop');
