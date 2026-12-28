@@ -37,6 +37,14 @@ const api: AppApi = {
   editChoices: (server, vmid) => ipcRenderer.invoke('guest:editChoices', server, vmid),
   changeSettings: (server, vmid, digest, change) =>
     ipcRenderer.invoke('guest:change', server, vmid, digest, change),
+  snapshots: (server, vmid) => ipcRenderer.invoke('snapshots:list', server, vmid),
+  takeSnapshot: (server, vmid, snapshot) => ipcRenderer.invoke('snapshots:take', server, vmid, snapshot),
+  revertSnapshot: (server, vmid, { name, taken }, start) =>
+    ipcRenderer.invoke('snapshots:revert', server, vmid, { name, taken }, start),
+  deleteSnapshot: (server, vmid, { name, taken }) =>
+    ipcRenderer.invoke('snapshots:delete', server, vmid, { name, taken }),
+  noteSnapshot: (server, vmid, { name, taken }, notes) =>
+    ipcRenderer.invoke('snapshots:note', server, vmid, { name, taken }, notes),
   openConsole: (server, vmid) => ipcRenderer.invoke('console:open', server, vmid),
   connectConsole: (id) => ipcRenderer.send('console:connect', id),
   sendConsole: (id, data) => ipcRenderer.send('console:send', id, data),

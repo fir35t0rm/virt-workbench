@@ -735,6 +735,18 @@ dialog.settings {
   font-size: 12px;
 }
 
+/* A step to the right for each split in the history of snapshots. */
+.settings nav .depth-1 { margin-left: 14px; width: calc(100% - 14px); }
+.settings nav .depth-2 { margin-left: 28px; width: calc(100% - 28px); }
+.settings nav .depth-3 { margin-left: 42px; width: calc(100% - 42px); }
+.settings nav .depth-4 { margin-left: 56px; width: calc(100% - 56px); }
+.settings nav .depth-5 { margin-left: 70px; width: calc(100% - 70px); }
+
+.settings .plain {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .settings .choices {
   display: flex;
   flex-wrap: wrap;

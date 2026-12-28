@@ -37,6 +37,18 @@ export interface MockGuest {
   returnsIn?: number;
 }
 
+export interface MockSnapshot {
+  name: string;
+  description: string;
+  /** In seconds. */
+  snaptime: number;
+  vmstate: number;
+  parent?: string;
+  snapstate?: string;
+  /** The settings that go back with it. */
+  settings: MockSetting[];
+}
+
 /** One line of the host's reply about a guest's settings. */
 export interface MockSetting {
   key: string;
@@ -65,6 +77,12 @@ export interface MockHost {
   /** What VM screens show, by ID. Others show one flat colour. */
   pictures: Map<number, Picture>;
   seen: { method: string; url: string; body: string }[];
+  /** By guest, with the one that it carried on from. */
+  snapshots: Map<number, { list: MockSnapshot[]; parent?: string }>;
+  /** Guests whose storage cannot take snapshots. */
+  noSnapshots: Set<number>;
+  /** How long each snapshot task takes, in status reads. */
+  snapshotPolls: number;
   /** Sizes of detached disks, by volume. */
   volumeSizes: Map<string, string>;
   /** Disks whose data is gone. */
@@ -327,7 +345,7 @@ export async function startMockHost({
   });
   const all = {
     'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1, 'VM.Config.Memory': 1, 'VM.Config.CPU': 1,
-    'VM.Config.CDROM': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1, 'VM.Config.Disk': 1,
+    'VM.Config.CDROM': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1, 'VM.Config.Disk': 1, 'VM.Snapshot': 1, 'VM.Snapshot.Rollback': 1,
   };
   const mock: MockHost = {
     target: { host, port },
@@ -374,6 +392,9 @@ export async function startMockHost({
     ] as [number, MockSetting[]][]),
     pictures: new Map(),
     seen: [],
+    snapshots: new Map(),
+    noSnapshots: new Set(),
+    snapshotPolls: 1,
     volumeSizes: new Map(),
     deletedVolumes: [],
     images: {
@@ -447,7 +468,7 @@ export async function startMockHost({
         const id = decodeURIComponent(task[1]!);
         const entry = tasks.get(id);
         if (!entry || !id.startsWith(`UPID:${node}:`)) return reply(null, 500, 'no such task');
-        return entry.polls++ === 0
+        return entry.polls++ <= 0
           ? reply({ status: 'running' })
           : reply({ status: 'stopped', exitstatus: entry.result });
       }
@@ -497,6 +518,69 @@ export async function startMockHost({
         tasks.set(id, { polls: 0, result });
         return reply(id);
       };
+      if (match[3] === 'feature?feature=snapshot') return reply({ hasFeature: mock.noSnapshots.has(found.vmid) ? 0 : 1 });
+      const snapshot = /^snapshot(?:\/([^/]+)(\/rollback|\/config)?)?$/.exec(match[3]!);
+      if (snapshot) {
+        const [, name, part] = snapshot;
+        const all = mock.snapshots.get(found.vmid) ?? { list: [] };
+        mock.snapshots.set(found.vmid, all);
+        const path = `/vms/${found.vmid}`;
+        const may = (...privileges: string[]) => privileges.some((item) => mock.permissions[path]?.[item]);
+        if (method === 'GET') {
+          return reply([
+            ...all.list.map(({ settings: _settings, ...item }) => item),
+            { name: 'current', description: 'You are here!', running: found.status === 'running' ? 1 : 0, digest: 'x', parent: all.parent },
+          ]);
+        }
+        if (!may('VM.Snapshot', ...(part === '/rollback' ? ['VM.Snapshot.Rollback'] : []))) {
+          return reply(null, 403, `Permission check failed (${path}, VM.Snapshot)`);
+        }
+        const chosen = all.list.find((item) => item.name === name);
+        if (name && !chosen) return reply(null, 500, `snapshot '${name}' does not exist`);
+        const result = mock.failNextTask || 'OK';
+        mock.failNextTask = '';
+        const slowTask = (kind: string) => {
+          const id = `UPID:${node}:0000:0000:0000:${kind}:${found.vmid}:tester@pve:${tasks.size}`;
+          tasks.set(id, { polls: 1 - mock.snapshotPolls, result });
+          return reply(id);
+        };
+        const copy = () => structuredClone(settingsOf(mock, found));
+        if (method === 'PUT') {
+          chosen!.description = form.get('description') ?? '';
+          return reply(null);
+        }
+        if (result !== 'OK') return slowTask('failed');
+        if (method === 'DELETE') {
+          all.list = all.list.filter((item) => item !== chosen);
+          for (const item of [...all.list, all]) if (item.parent === name) item.parent = chosen!.parent;
+          return slowTask('delsnapshot');
+        }
+        if (part === '/rollback') {
+          for (const { vmid, peer } of [...mock.screens, ...mock.terminals]) if (vmid === found.vmid) peer.close();
+          found.status = chosen!.vmstate ? 'running' : 'stopped';
+          // As on a real host, the task ends while the guest is still off, and its notes stay.
+          if (!chosen!.vmstate && form.get('start') === '1') found.returnsIn = 3;
+          const notes = settingsOf(mock, found).filter((item) => item.key === 'description');
+          const others = chosen!.settings.filter((item) => item.key !== 'description');
+          mock.settings.set(found.vmid, structuredClone([...others, ...notes]));
+          all.parent = name;
+          return slowTask('rollback');
+        }
+        const snapname = form.get('snapname')!;
+        if (all.list.some((item) => item.name === snapname)) {
+          return startTask('snapshot', `snapshot name '${snapname}' already used`);
+        }
+        all.list.push({
+          name: snapname,
+          description: form.get('description') ?? '',
+          snaptime: Math.floor(Date.now() / 1000),
+          vmstate: form.get('vmstate') === '1' ? 1 : 0,
+          ...(all.parent && { parent: all.parent }),
+          settings: copy(),
+        });
+        all.parent = snapname;
+        return slowTask('snapshot');
+      }
       // Containers have only PUT.
       if (match[3] === 'config' && (method === 'PUT' || (method === 'POST' && found.type === 'qemu'))) {
         const error = saveSettings(mock, found, form);

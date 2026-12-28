@@ -17,6 +17,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 24 Dec 2026 | Are TypeScript and React confirmed? | Yes, both |
 | 24 Dec 2026 | Do containers need disk and option editing in the first release? | No. Container settings will be read-only in the first release. Consoles and power control work for both |
 | 24 Dec 2026 | Which Windows version is used for testing? | Windows 11 |
+| 28 Dec 2026 | Should users also create and delete snapshots? | Yes, if their account has `VM.Snapshot`. With only `VM.Snapshot.Rollback`, they can just revert. VMware Workstation Pro does all three |
 
 ## Changed from the draft
 
@@ -78,7 +79,6 @@ The only thing added to the draft after it was finished is the line at the top t
 | Sort the lists | Listings |
 | SPICE consoles | Console viewer selection |
 | Move disks to another storage, change tags and boot order, and add or remove other devices | F6 to F8 |
-| Snapshots | F9, F10 |
 | Backups | F11, F12 |
 | Progress and logs of tasks | F13. The app waits for power actions and shows errors, but not the log |
 | Clipboard sharing with VMs | Further security requirements |

@@ -23,6 +23,7 @@ interface Props {
   fullScreenProblem: string;
   onFullScreen: () => void;
   onConnect: () => void;
+  onSnapshots: () => void;
   /** Names the guest the buttons act on. */
   label: string;
 }
@@ -38,6 +39,7 @@ export function Toolbar({
   fullScreenProblem,
   onFullScreen,
   onConnect,
+  onSnapshots,
   label,
 }: Props) {
   return (
@@ -83,6 +85,26 @@ export function Toolbar({
           </button>
         );
       })}
+      <button
+        type="button"
+        className="icon"
+        aria-label="Snapshots"
+        aria-disabled={!guest}
+        title={guest ? 'Snapshots' : `Snapshots: ${NO_GUEST}`}
+        onClick={() => {
+          if (guest) onSnapshots();
+        }}
+      >
+        <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+          <path
+            d="M2.5 6h3.200l1.600-2.300h5.400L14.300 6h3.200v10.500h-15zM10 8a3.100 3.100 0 1 0 0 6.200 3.100 3.100 0 0 0 0-6.200z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
       <button
         type="button"
         className="icon"

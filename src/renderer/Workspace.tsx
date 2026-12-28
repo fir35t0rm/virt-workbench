@@ -1,11 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useRef,
   useState,
   type ComponentProps,
   type MouseEvent,
 } from 'react';
-import type { Guest, SessionInfo } from '../shared/types.ts';
+import type { Guest, Result, SessionInfo } from '../shared/types.ts';
 import { AboutDialog } from './AboutDialog.tsx';
 import type { Session } from './App.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -28,6 +29,7 @@ import { MenuBar } from './MenuBar.tsx';
 import { PreferencesDialog } from './PreferencesDialog.tsx';
 import { SettingsDialog } from './SettingsDialog.tsx';
 import { Sidebar } from './Sidebar.tsx';
+import { SnapshotsDialog } from './SnapshotsDialog.tsx';
 import { TabStrip } from './TabStrip.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { useGuestLists } from './useGuestLists.ts';
@@ -72,6 +74,10 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
   const [confirming, setConfirming] = useState<{ guest: Guest; info: PowerActionInfo } | null>(null);
   /** The guest whose settings window is open. */
   const [editing, setEditing] = useState<Guest | null>(null);
+  /** The guest whose snapshots are open. */
+  const [snapshotsOf, setSnapshotsOf] = useState<Guest | null>(null);
+  const latestSnapshotsOf = useRef(snapshotsOf);
+  latestSnapshotsOf.current = snapshotsOf;
   /** Goes up with each save, so that the settings on screen are read again. */
   const [saves, setSaves] = useState(0);
   /** What the user should know after a save. */
@@ -141,6 +147,27 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
       const where = `${guest.vmid} ${guest.name} on ${serverName(guest.server)}`;
       setActionError(`${info.label} did not work for ${where}. ${result.error}`);
     }
+  }
+
+  /** Runs a longer task. Its window shows a failure, or this does if that window is closed. */
+  async function work(
+    guest: Guest,
+    doing: string,
+    label: string,
+    task: () => Promise<Result<void>>,
+  ): Promise<string> {
+    const key = guestKey(guest);
+    setProgress((current) => ({ ...current, [key]: doing }));
+    const result = await task();
+    await refresh(guest.server);
+    setProgress(({ [key]: _done, ...others }) => others);
+    setSaves((count) => count + 1);
+    if (result.ok) return '';
+    const open = latestSnapshotsOf.current;
+    if (!open || guestKey(open) !== key) {
+      setActionError(`${label} did not work for ${guest.vmid} ${guest.name} on ${serverName(guest.server)}. ${result.error}`);
+    }
+    return result.error;
   }
 
   function showConsole(key: string, on: boolean) {
@@ -228,11 +255,19 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
     }));
   }
 
+  function snapshotsItem(guest: Guest | undefined): MenuItem {
+    return {
+      label: 'Snapshots',
+      problem: guest ? '' : NO_GUEST,
+      separated: true,
+      onSelect: () => guest && setSnapshotsOf(guest),
+    };
+  }
+
   function settingsItem(guest: Guest | undefined): MenuItem {
     return {
       label: 'Settings',
       problem: guest ? editProblem(guest) : NO_GUEST,
-      separated: true,
       onSelect: () => guest && setEditing(guest),
     };
   }
@@ -241,6 +276,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
     return [
       { label: 'Open console', problem: consoleProblem(guest), onSelect: () => openTab(guest) },
       ...powerItems(guest),
+      snapshotsItem(guest),
       settingsItem(guest),
     ];
   }
@@ -365,6 +401,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           separated: true,
           onSelect: () => activeConsole?.sendCtrlAltDel?.(),
         },
+        snapshotsItem(active),
         settingsItem(active),
       ],
     },
@@ -430,6 +467,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           busy={active !== undefined && busy(active)}
           onAction={request}
           onConnect={() => onConnect()}
+          onSnapshots={() => active && setSnapshotsOf(active)}
           consoleShown={consoleShown}
           consoleViewProblem={consoleViewProblem}
           onConsoleView={toggleConsole}
@@ -542,6 +580,14 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           guest={editing}
           onClose={() => setEditing(null)}
           onSaved={(waiting) => settingsSaved(editing, waiting)}
+        />
+      )}
+      {snapshotsOf && (
+        <SnapshotsDialog
+          guest={listed(snapshotsOf) ?? snapshotsOf}
+          progress={progress[guestKey(snapshotsOf)]}
+          onWork={work}
+          onClose={() => setSnapshotsOf(null)}
         />
       )}
       {removing !== null && (

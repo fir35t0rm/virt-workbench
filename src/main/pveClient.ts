@@ -7,6 +7,7 @@ import {
   type EditPart,
   type SettingsChange,
 } from '../shared/edit.ts';
+import type { NewSnapshot, SnapshotChoice, SnapshotList } from '../shared/snapshots.ts';
 import type {
   CodeKind,
   Guest,
@@ -19,6 +20,7 @@ import { formatAddress, type HostTarget } from './address.ts';
 import { describeSettings, labelSetting, type PendingItem } from './guestSettings.ts';
 import { hasPrivilege, type PermissionMap } from './permissions.ts';
 import { buildChange, buildResizes, ISO_IMAGE, readEditable, type ConfigReply } from './settingsChange.ts';
+import { buildSnapshot, checkNotes, readSnapshots, type SnapshotReply } from './snapshots.ts';
 import { VerifiedAgent } from './tls.ts';
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -32,6 +34,8 @@ const RENEW_RETRY_MS = 5 * 60 * 1000;
 const POWER_POLL_MS = 500;
 const REBOOT_TIMEOUT_MS = 2 * 60 * 1000;
 const TASK_TIMEOUT_MS = 10 * 60 * 1000;
+/** Saving a lot of memory to a slow storage takes long. */
+const SNAPSHOT_TIMEOUT_MS = 60 * 60 * 1000;
 const LIST_LAG_MS = 20_000;
 const CHANGED_ELSEWHERE =
   'Someone else changed these settings while this window was open, so nothing was saved. Check them, then save again.';
@@ -219,6 +223,10 @@ export class PveClient {
         tags: item.tags ? item.tags.split(/[;, ]+/).filter(Boolean) : [],
         canConsole: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Console'),
         canPower: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.PowerMgmt'),
+        canSnapshot: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Snapshot'),
+        canRevert: ['VM.Snapshot', 'VM.Snapshot.Rollback'].some((privilege) =>
+          hasPrivilege(permissions, `/vms/${item.vmid}`, privilege),
+        ),
         // Containers have no CD/DVD drive.
         canEdit: (Object.keys(EDIT_PRIVILEGES) as EditPart[]).filter(
           (part) =>
@@ -332,6 +340,80 @@ export class PveClient {
     return this.#request('GET', `/nodes/${encodeURIComponent(guest.node)}/${guest.type}/${guest.vmid}/config`);
   }
 
+  async snapshots(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<SnapshotList> {
+    const base = this.#guestPath(guest);
+    const [reply, feature] = await Promise.all([
+      this.#request<SnapshotReply[]>('GET', `${base}/snapshot`),
+      // Only to explain it early. The host decides when a snapshot is taken.
+      this.#request<{ hasFeature?: number | boolean }>('GET', `${base}/feature?feature=snapshot`).catch(() => null),
+    ]);
+    return readSnapshots(reply, feature === null || Boolean(feature.hasFeature));
+  }
+
+  async takeSnapshot(guest: Pick<Guest, 'node' | 'type' | 'vmid'>, snapshot: NewSnapshot): Promise<void> {
+    await this.#snapshotTask(guest, 'POST', '', buildSnapshot(snapshot, guest.type));
+  }
+
+  /** Goes back to a snapshot. `start` starts a guest whose snapshot has no memory. */
+  async revertSnapshot(
+    guest: Pick<Guest, 'node' | 'type' | 'vmid'>,
+    choice: SnapshotChoice,
+    start: boolean,
+  ): Promise<void> {
+    const path = await this.#sameSnapshot(guest, choice);
+    try {
+      await this.#snapshotTask(guest, 'POST', `${path}/rollback`, start ? { start: '1' } : {});
+      // The host ends that task first, then starts the guest separately.
+      if (start) await this.#waitUntilRunning(guest, 'The guest went back to the snapshot, but has not started yet.');
+    } finally {
+      this.#recent.set(guest.vmid, Date.now());
+    }
+  }
+
+  async deleteSnapshot(guest: Pick<Guest, 'node' | 'type' | 'vmid'>, choice: SnapshotChoice): Promise<void> {
+    await this.#snapshotTask(guest, 'DELETE', await this.#sameSnapshot(guest, choice));
+  }
+
+  async noteSnapshot(
+    guest: Pick<Guest, 'node' | 'type' | 'vmid'>,
+    choice: SnapshotChoice,
+    notes: string,
+  ): Promise<void> {
+    const { description = '' } = checkNotes(notes);
+    const path = await this.#sameSnapshot(guest, choice);
+    await this.#request('PUT', `${this.#guestPath(guest)}/snapshot${path}/config`, { description });
+  }
+
+  /** Gives the path of a snapshot, if it is still the one the user chose. */
+  async #sameSnapshot(
+    guest: Pick<Guest, 'node' | 'type' | 'vmid'>,
+    { name, taken }: SnapshotChoice,
+  ): Promise<string> {
+    const reply = await this.#request<SnapshotReply[]>('GET', `${this.#guestPath(guest)}/snapshot`);
+    const { snapshots } = readSnapshots(reply, true);
+    if (!snapshots.some((item) => item.name === name && item.taken === taken)) {
+      throw new Error('That snapshot is no longer there, so nothing was changed.');
+    }
+    return `/${encodeURIComponent(name)}`;
+  }
+
+  async #snapshotTask(
+    guest: Pick<Guest, 'node' | 'type' | 'vmid'>,
+    method: 'POST' | 'DELETE',
+    path: string,
+    form?: Record<string, string>,
+  ): Promise<void> {
+    const task = await this.#request<string>(method, `${this.#guestPath(guest)}/snapshot${path}`, form);
+    await this.#waitForTask(
+      `/nodes/${encodeURIComponent(guest.node)}/tasks/${encodeURIComponent(task)}/status`,
+      SNAPSHOT_TIMEOUT_MS,
+    );
+  }
+
+  #guestPath({ node, type, vmid }: Pick<Guest, 'node' | 'type' | 'vmid'>): string {
+    return `/nodes/${encodeURIComponent(node)}/${type}/${vmid}`;
+  }
+
   /** Runs a power action and waits for the host to finish it. */
   async power(guest: Pick<Guest, 'node' | 'type' | 'vmid'>, action: PowerAction): Promise<void> {
     const node = `/nodes/${encodeURIComponent(guest.node)}`;
@@ -347,7 +429,9 @@ export class PveClient {
     );
     try {
       await this.#waitForTask(`${node}/tasks/${encodeURIComponent(task)}/status`);
-      if (action === 'reboot') await this.#waitUntilRunning(guest);
+      if (action === 'reboot') {
+        await this.#waitUntilRunning(guest, 'The guest shut down but has not started again.');
+      }
     } finally {
       this.#recent.set(guest.vmid, Date.now());
     }
@@ -359,16 +443,19 @@ export class PveClient {
   }
 
   /** The host ends a reboot task once the guest is off, then starts the guest separately. */
-  async #waitUntilRunning(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<void> {
+  async #waitUntilRunning(guest: Pick<Guest, 'node' | 'type' | 'vmid'>, problem: string): Promise<void> {
     const deadline = Date.now() + REBOOT_TIMEOUT_MS;
-    while ((await this.#currentStatus(guest)) !== 'running') {
-      if (Date.now() > deadline) throw new Error('The guest shut down but has not started again.');
+    // A host can be slow to answer about a guest that it is starting, so one failure says nothing.
+    const isRunning = () => this.#currentStatus(guest).then((status) => status === 'running', () => false);
+    while (!(await isRunning())) {
+      if (!this.#ticket) throw new Error('The session has ended.');
+      if (Date.now() > deadline) throw new Error(problem);
       await new Promise((resolve) => setTimeout(resolve, POWER_POLL_MS));
     }
   }
 
-  async #waitForTask(path: string): Promise<void> {
-    const deadline = Date.now() + TASK_TIMEOUT_MS;
+  async #waitForTask(path: string, timeout = TASK_TIMEOUT_MS): Promise<void> {
+    const deadline = Date.now() + timeout;
     while (true) {
       const task = await this.#request<{ status: string; exitstatus?: string }>('GET', path);
       if (task.status === 'stopped') {
@@ -467,7 +554,7 @@ export class PveClient {
   }
 
   #request<T>(
-    method: 'GET' | 'POST' | 'PUT',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     form?: Record<string, string>,
     timeout = REQUEST_TIMEOUT_MS,

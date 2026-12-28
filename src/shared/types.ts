@@ -1,6 +1,7 @@
 /** Types shared by the main process, the preload bridge and the screens. */
 import type { EditableSettings, EditChoices, EditPart, SettingsChange } from './edit.ts';
 import type { Preferences } from './preferences.ts';
+import type { NewSnapshot, SnapshotChoice, SnapshotList } from './snapshots.ts';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -79,6 +80,10 @@ export interface Guest {
   tags: string[];
   canConsole: boolean;
   canPower: boolean;
+  /** Take and delete snapshots. */
+  canSnapshot: boolean;
+  /** Go back to a snapshot. */
+  canRevert: boolean;
   /** The parts of its settings that the account may change. */
   canEdit: EditPart[];
 }
@@ -193,6 +198,13 @@ export interface AppApi {
     digest: string,
     change: SettingsChange,
   ): Promise<Result<string[]>>;
+  snapshots(server: string, vmid: number): Promise<Result<SnapshotList>>;
+  /** These resolve when the host has finished, like `power`. */
+  takeSnapshot(server: string, vmid: number, snapshot: NewSnapshot): Promise<Result<void>>;
+  /** `start` is for a snapshot without memory. One with memory always runs afterwards. */
+  revertSnapshot(server: string, vmid: number, snapshot: SnapshotChoice, start: boolean): Promise<Result<void>>;
+  deleteSnapshot(server: string, vmid: number, snapshot: SnapshotChoice): Promise<Result<void>>;
+  noteSnapshot(server: string, vmid: number, snapshot: SnapshotChoice, notes: string): Promise<Result<void>>;
   openConsole(server: string, vmid: number): Promise<Result<ConsoleGrant>>;
   connectConsole(id: string): void;
   sendConsole(id: string, data: Uint8Array): void;

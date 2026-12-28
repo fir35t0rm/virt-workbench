@@ -16,6 +16,7 @@ import {
 } from 'electron';
 import type WebSocket from 'ws';
 import type { SettingsChange } from '../shared/edit.ts';
+import type { NewSnapshot, SnapshotChoice } from '../shared/snapshots.ts';
 import type {
   CodeKind,
   ConsoleEvent,
@@ -383,6 +384,37 @@ function registerHandlers(): void {
     async (address: string, vmid: number, digest: string, change: SettingsChange) => {
       const server = requireServer(address);
       return server.client.change(requireGuest(server, vmid), String(digest), change);
+    },
+  );
+
+  handleResult('snapshots:list', async (address: string, vmid: number) => {
+    const server = requireServer(address);
+    return server.client.snapshots(requireGuest(server, vmid));
+  });
+
+  handleResult('snapshots:take', async (address: string, vmid: number, snapshot: NewSnapshot) => {
+    const server = requireServer(address);
+    await server.client.takeSnapshot(requireGuest(server, vmid), snapshot);
+  });
+
+  handleResult(
+    'snapshots:revert',
+    async (address: string, vmid: number, choice: SnapshotChoice, start: boolean) => {
+      const server = requireServer(address);
+      await server.client.revertSnapshot(requireGuest(server, vmid), choice, start === true);
+    },
+  );
+
+  handleResult('snapshots:delete', async (address: string, vmid: number, choice: SnapshotChoice) => {
+    const server = requireServer(address);
+    await server.client.deleteSnapshot(requireGuest(server, vmid), choice);
+  });
+
+  handleResult(
+    'snapshots:note',
+    async (address: string, vmid: number, choice: SnapshotChoice, notes: string) => {
+      const server = requireServer(address);
+      await server.client.noteSnapshot(requireGuest(server, vmid), choice, notes);
     },
   );
 

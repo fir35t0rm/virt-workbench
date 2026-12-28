@@ -23,7 +23,7 @@
     "dist": "npm run notices && npm run build && electron-builder --win --publish never",
     "dist:linux": "npm run notices && npm run build && electron-builder --linux --publish never",
     "test": "node --test \"tests/**/*.test.ts\"",
-    "test:ui": "npm run build && node --test tests/ui/power.ts tests/ui/tabs.ts tests/ui/menus.ts tests/ui/servers.ts tests/ui/codes.ts tests/ui/idle.ts tests/ui/terminal.ts tests/ui/theme.ts tests/ui/sidebar.ts tests/ui/single.ts tests/ui/cluster.ts tests/ui/details.ts tests/ui/notes.ts tests/ui/saved.ts tests/ui/edit.ts",
+    "test:ui": "npm run build && node --test tests/ui/power.ts tests/ui/tabs.ts tests/ui/menus.ts tests/ui/servers.ts tests/ui/codes.ts tests/ui/idle.ts tests/ui/terminal.ts tests/ui/theme.ts tests/ui/sidebar.ts tests/ui/single.ts tests/ui/cluster.ts tests/ui/details.ts tests/ui/notes.ts tests/ui/saved.ts tests/ui/edit.ts tests/ui/snapshots.ts",
     "screenshots": "npm run build && node tests/screenshots.ts",
     "test:live": "npm run build && node tests/live/console.ts",
     "test:live:edit": "npm run build && node tests/live/edit.ts",
