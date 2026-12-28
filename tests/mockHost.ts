@@ -79,6 +79,12 @@ export interface MockHost {
   seen: { method: string; url: string; body: string }[];
   /** By guest, with the one that it carried on from. */
   snapshots: Map<number, { list: MockSnapshot[]; parent?: string }>;
+  /** Backups, by storage. */
+  backups: Record<string, { volid: string; vmid: number; size: number; ctime: number; notes?: string; protected?: number }[]>;
+  /** Storages that fail when asked what is on them. */
+  brokenStorages: Set<string>;
+  /** The log of each backup, a line for each status read, and then how it ends. */
+  backupLog: string[];
   /** Guests whose storage cannot take snapshots. */
   noSnapshots: Set<number>;
   /** How long each snapshot task takes, in status reads. */
@@ -345,7 +351,7 @@ export async function startMockHost({
   });
   const all = {
     'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1, 'VM.Config.Memory': 1, 'VM.Config.CPU': 1,
-    'VM.Config.CDROM': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1, 'VM.Config.Disk': 1, 'VM.Snapshot': 1, 'VM.Snapshot.Rollback': 1,
+    'VM.Config.CDROM': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1, 'VM.Config.Disk': 1, 'VM.Snapshot': 1, 'VM.Snapshot.Rollback': 1, 'VM.Backup': 1,
   };
   const mock: MockHost = {
     target: { host, port },
@@ -362,6 +368,7 @@ export async function startMockHost({
     permissions: {
       '/vms/101': all, '/vms/102': { 'VM.Audit': 1 }, '/vms/103': all, '/vms/104': all, '/vms/201': all,
       '/storage/local-lvm': { 'Datastore.AllocateSpace': 1 }, '/storage/nas': { 'Datastore.Audit': 1 },
+      '/storage/backup-store': { 'Datastore.AllocateSpace': 1 }, '/storage/pbs-store': { 'Datastore.AllocateSpace': 1 },
     },
     settings: new Map([
       [101, [
@@ -393,6 +400,9 @@ export async function startMockHost({
     pictures: new Map(),
     seen: [],
     snapshots: new Map(),
+    backups: { 'backup-store': [], 'pbs-store': [] },
+    brokenStorages: new Set(),
+    backupLog: ['INFO: starting new backup job', 'INFO:  45% (14.4 GiB of 32.0 GiB) in 3s', 'INFO: 100% (32.0 GiB of 32.0 GiB) in 6s'],
     noSnapshots: new Set(),
     snapshotPolls: 1,
     volumeSizes: new Map(),
@@ -413,7 +423,7 @@ export async function startMockHost({
       server.closeAllConnections();
     },
   };
-  const tasks = new Map<string, { polls: number; result: string }>();
+  const tasks = new Map<string, { polls: number; result: string; log?: string[]; finish?: () => void }>();
 
   const server = https.createServer(makeCertificate(name), (request, response) => {
     let body = '';
@@ -462,6 +472,68 @@ export async function startMockHost({
 
       const node = /^\/nodes\/([^/]+)\//.exec(route)?.[1] ?? '';
       if (mock.offline.has(node)) return reply(null, 595, 'No route to host');
+
+      const backupTask = /^\/nodes\/[^/]+\/tasks\/([^/]+)(?:\/(log|status)(?:\?start=(\d+)&limit=\d+)?)?$/.exec(route);
+      const running = backupTask && tasks.get(decodeURIComponent(backupTask[1]!));
+      if (running?.log) {
+        const [, , part, start] = backupTask!;
+        if (method === 'DELETE') {
+          running.result = 'interrupted by signal';
+          running.polls = running.log.length;
+          delete running.finish;
+          return reply(null);
+        }
+        if (part === 'log') {
+          const lines = running.log.slice(0, running.polls).map((t, index) => ({ n: index + 1, t })).slice(Number(start));
+          return reply(lines.length > 0 ? lines : [{ n: 1, t: 'no content' }]);
+        }
+        if (running.polls < running.log.length) {
+          running.polls++;
+          return reply({ status: 'running' });
+        }
+        running.finish?.();
+        delete running.finish;
+        return reply({ status: 'stopped', exitstatus: running.result });
+      }
+      if (/^\/nodes\/[^/]+\/vzdump$/.test(route) && method === 'POST') {
+        const vmid = Number(form.get('vmid'));
+        const target = form.get('storage') ?? '';
+        if (!mock.permissions[`/vms/${vmid}`]?.['VM.Backup']) return reply(null, 403, `Permission check failed (/vms/${vmid}, VM.Backup)`);
+        if (!mock.permissions[`/storage/${target}`]?.['Datastore.AllocateSpace']) return reply(null, 403, 'Permission check failed');
+        const id = `UPID:${node}:0000:0000:0000:vzdump:${vmid}:tester@pve:${tasks.size}`;
+        const result = mock.failNextTask || 'OK';
+        mock.failNextTask = '';
+        tasks.set(id, {
+          polls: 0,
+          result,
+          log: [...mock.backupLog],
+          finish: () => {
+            if (result !== 'OK') return;
+            const list = mock.backups[target]!;
+            // As a real host does by itself, unless it is told not to.
+            if (form.get('remove') !== '0') list.length = 0;
+            list.push({
+              volid: `${target}:backup/vzdump-${vmid}-${list.length}.zst`, vmid, size: 3 * 1024 ** 3, ctime: Math.floor(Date.now() / 1000),
+              notes: form.get('notes-template')?.replaceAll('\\n', '\n').replaceAll('\\\\', '\\') ?? '', protected: Number(form.get('protected') ?? 0),
+            });
+          },
+        });
+        return reply(id);
+      }
+      if (/^\/nodes\/[^/]+\/storage\?content=backup&enabled=1$/.test(route)) {
+        return reply([
+          { storage: 'backup-store', type: 'dir', avail: 500 * 1024 ** 3, active: 1 },
+          { storage: 'pbs-store', type: 'pbs', active: 1 },
+          { storage: 'other-store', type: 'dir', active: 1 },
+        ]);
+      }
+      const kept = /^\/nodes\/[^/]+\/storage\/([^/]+)\/content\?content=backup&vmid=(\d+)$/.exec(route);
+      if (kept) {
+        if (mock.brokenStorages.has(kept[1]!)) return reply(null, 500, 'storage is not online');
+        // A real host leaves out what the account may not see.
+        const allowed = mock.permissions[`/vms/${kept[2]}`]?.['VM.Backup'];
+        return reply(allowed ? (mock.backups[kept[1]!] ?? []).filter((item) => item.vmid === Number(kept[2])) : []);
+      }
 
       const task = /^\/nodes\/[^/]+\/tasks\/([^/]+)\/status$/.exec(route);
       if (task) {

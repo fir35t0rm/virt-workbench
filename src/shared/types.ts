@@ -1,4 +1,5 @@
 /** Types shared by the main process, the preload bridge and the screens. */
+import type { BackupList, BackupProgress, NewBackup } from './backups.ts';
 import type { EditableSettings, EditChoices, EditPart, SettingsChange } from './edit.ts';
 import type { Preferences } from './preferences.ts';
 import type { NewSnapshot, SnapshotChoice, SnapshotList } from './snapshots.ts';
@@ -84,6 +85,7 @@ export interface Guest {
   canSnapshot: boolean;
   /** Go back to a snapshot. */
   canRevert: boolean;
+  canBackup: boolean;
   /** The parts of its settings that the account may change. */
   canEdit: EditPart[];
 }
@@ -205,6 +207,12 @@ export interface AppApi {
   revertSnapshot(server: string, vmid: number, snapshot: SnapshotChoice, start: boolean): Promise<Result<void>>;
   deleteSnapshot(server: string, vmid: number, snapshot: SnapshotChoice): Promise<Result<void>>;
   noteSnapshot(server: string, vmid: number, snapshot: SnapshotChoice, notes: string): Promise<Result<void>>;
+  backups(server: string, vmid: number): Promise<Result<BackupList>>;
+  /** Resolves when the backup is finished, or with the reason it failed. */
+  backUp(server: string, vmid: number, backup: NewBackup): Promise<Result<void>>;
+  /** Stops the backup that this app started. `backUp` then ends with a reason. */
+  stopBackup(server: string, vmid: number): Promise<Result<void>>;
+  onBackupProgress(listener: (progress: BackupProgress) => void): () => void;
   openConsole(server: string, vmid: number): Promise<Result<ConsoleGrant>>;
   connectConsole(id: string): void;
   sendConsole(id: string, data: Uint8Array): void;

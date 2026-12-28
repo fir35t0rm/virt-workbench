@@ -61,6 +61,8 @@ node tests/packaged.ts
 
 `npm run test:live:snapshots -- <server> <guests>` takes snapshots of guests, reverts to them and deletes them. Anything that happens in a guest in between is lost, so use it only on guests made for testing.
 
+`npm run test:live:backups -- <server> <storage> <guests>` makes a backup of each guest and leaves it on the storage. It never deletes one.
+
 - Use a server that you own or have permission to test on, and an account with only [the privileges the app needs](README.md#permissions).
 - **Never commit `test-servers.yaml`.** It holds real passwords. Keep it outside the project folder. If it is ever pushed, change those passwords straight away.
 

@@ -18,6 +18,7 @@ Virt Workbench is a desktop app for working with the virtual machines (VMs) and 
 - Opens VM screens and container terminals in tabs
 - Starts, shuts down, stops and reboots guests (VMs and containers)
 - Takes snapshots, and goes back to them
+- Backs up guests, and lists their backups
 - Keeps the list of guests and their status up to date, with a filter to find one quickly
 - Shows a guest's settings, whether it is on or off
 - Goes full screen, and sends Ctrl+Alt+Del to a VM
@@ -165,6 +166,8 @@ To add another server, choose **File > Connect to server**.
 - **Take a snapshot:** right-click the guest and select **Snapshots**, or use the camera button in the toolbar. Then select **Take snapshot**. For a running VM, you can include its memory, so that reverting carries on from that moment.
 - **Revert to a snapshot:** open **Snapshots**, select one and then **Revert to this**. The guest's disks and settings go back, and everything since then is lost. Only its notes stay as they are. A running guest is cut off without shutting down. If the snapshot has no memory, choose whether the guest starts again afterwards.
 - **Delete a snapshot:** open **Snapshots**, select one and then **Delete**. The guest and its other snapshots stay as they are. Snapshots are on the same storage as the guest, so they don't replace backups.
+- **Back up a guest:** right-click it and select **Backups**, or use the box button in the toolbar. Select **Back up now**, then choose a storage and a mode. **Snapshot** keeps the guest running. **Stop** shuts it down first and starts it again. The app shows the server's log, and warns you about disks that are left out. You can close the window while a backup runs.
+- **See a guest's backups:** open **Backups** and select one for its size, storage and notes. The app doesn't restore or delete backups. Use the Proxmox VE web page for that.
 - **Close a tab:** this closes only the console. The guest keeps running.
 - **Disconnect from a server:** right-click its name in the sidebar, or use the **File** menu. A server you chose to have remembered stays in the sidebar as disconnected, and is still there when you next open the app. Select it to sign in again. The app doesn't contact it until you do.
 - **Remove a server from the sidebar:** right-click its name and select **Remove from sidebar**. The app forgets its address, your user name and the certificate you accepted. Nothing changes on the server.
@@ -219,10 +222,11 @@ To change a guest's settings, it also needs the ones for the parts you want to c
 | `VM.Config.Network` | Network adapters, and a container's host name and DNS. For an adapter, it also needs `SDN.Use` on the bridge, such as `/sdn/zones/localnetwork/vmbr0` |
 | `VM.Config.Options` | Start at boot, protection and notes, and a VM's name, operating system and guest agent |
 
-To use snapshots, it needs these:
+To use snapshots and backups, it needs these:
 
 | Privilege | Lets you |
 | --- | --- |
+| `VM.Backup` | Back up the guest, and see its backups. It also needs `Datastore.AllocateSpace` on the storage for backups |
 | `VM.Snapshot.Rollback` | Revert to a snapshot. If that starts or stops the guest, it also needs `VM.PowerMgmt` |
 | `VM.Snapshot` | Take and delete snapshots, change their notes, and revert |
 

@@ -24,6 +24,7 @@ interface Props {
   onFullScreen: () => void;
   onConnect: () => void;
   onSnapshots: () => void;
+  onBackups: () => void;
   /** Names the guest the buttons act on. */
   label: string;
 }
@@ -40,6 +41,7 @@ export function Toolbar({
   onFullScreen,
   onConnect,
   onSnapshots,
+  onBackups,
   label,
 }: Props) {
   return (
@@ -101,6 +103,27 @@ export function Toolbar({
             fill="none"
             stroke="currentColor"
             strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+      <button
+        type="button"
+        className="icon"
+        aria-label="Backups"
+        aria-disabled={!guest}
+        title={guest ? 'Backups' : `Backups: ${NO_GUEST}`}
+        onClick={() => {
+          if (guest) onBackups();
+        }}
+      >
+        <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+          <path
+            d="M2.500 3h15v4h-15zM4 7v10h12V7M10 9.500v5M7.800 12.400L10 14.600l2.200-2.200"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
             strokeLinejoin="round"
           />
         </svg>

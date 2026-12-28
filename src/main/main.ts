@@ -15,6 +15,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import type WebSocket from 'ws';
+import type { BackupProgress, NewBackup } from '../shared/backups.ts';
 import type { SettingsChange } from '../shared/edit.ts';
 import type { NewSnapshot, SnapshotChoice } from '../shared/snapshots.ts';
 import type {
@@ -417,6 +418,23 @@ function registerHandlers(): void {
       await server.client.noteSnapshot(requireGuest(server, vmid), choice, notes);
     },
   );
+
+  handleResult('backups:list', async (address: string, vmid: number) => {
+    const server = requireServer(address);
+    return server.client.backups(requireGuest(server, vmid));
+  });
+
+  handleResult('backups:make', async (address: string, vmid: number, backup: NewBackup) => {
+    const server = requireServer(address);
+    await server.client.backUp(requireGuest(server, vmid), backup, (lines, percent) =>
+      send('backups:progress', { server: address, vmid, lines, percent } satisfies BackupProgress),
+    );
+  });
+
+  handleResult('backups:stop', async (address: string, vmid: number) => {
+    const server = requireServer(address);
+    await server.client.stopBackup(requireGuest(server, vmid));
+  });
 
   handleResult('console:open', async (address: string, vmid: number) => {
     const server = requireServer(address);

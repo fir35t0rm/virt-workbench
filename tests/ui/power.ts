@@ -41,7 +41,7 @@ test('a server with one node does not name it', async () => {
 test('right-click offers the actions, and Cancel does nothing', async () => {
   await guest(101).click({ button: 'right' });
   assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(), [
-    'Open console', 'Start', 'Shut down', 'Stop', 'Reboot', 'Snapshots', 'Settings',
+    'Open console', 'Start', 'Shut down', 'Stop', 'Reboot', 'Snapshots', 'Backups', 'Settings',
   ]);
   assert.equal(await menuItem('Start').getAttribute('aria-disabled'), 'true');
   await picture('context-menu');

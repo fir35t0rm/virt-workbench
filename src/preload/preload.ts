@@ -45,6 +45,10 @@ const api: AppApi = {
     ipcRenderer.invoke('snapshots:delete', server, vmid, { name, taken }),
   noteSnapshot: (server, vmid, { name, taken }, notes) =>
     ipcRenderer.invoke('snapshots:note', server, vmid, { name, taken }, notes),
+  backups: (server, vmid) => ipcRenderer.invoke('backups:list', server, vmid),
+  backUp: (server, vmid, backup) => ipcRenderer.invoke('backups:make', server, vmid, backup),
+  stopBackup: (server, vmid) => ipcRenderer.invoke('backups:stop', server, vmid),
+  onBackupProgress: (listener) => subscribe('backups:progress', listener),
   openConsole: (server, vmid) => ipcRenderer.invoke('console:open', server, vmid),
   connectConsole: (id) => ipcRenderer.send('console:connect', id),
   sendConsole: (id, data) => ipcRenderer.send('console:send', id, data),

@@ -30,6 +30,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 28 Dec 2026 | Settings open as a dialog window | They show in the guest's own tab, beside its screen. They can only be read for now | VMware Workstation Pro works this way |
 | 28 Dec 2026 | Change options, CPU, memory, network adapters and the CD/DVD image, for VMs and containers | Built for VMs, in a settings window. Containers stay read-only. Tags, boot order, and adding or removing devices are not included yet | Starts with the changes that cannot lose data |
 | 28 Dec 2026 | The first release leaves containers read-only, as decided on 24 Dec | Container settings can be changed too: memory, swap, processors, network with IP addresses, host name, DNS, options and notes | Requested once changing VMs worked. It uses the same window |
+| 28 Dec 2026 | A backup made in the app follows the storage's own retention, which can delete older backups | The app always tells the server to keep older backups. If the storage has a limit and it is reached, the server refuses and says so | A button called "Back up now" should not delete anything |
 | 28 Dec 2026 | Show guest names and notes as plain text | Names are still plain text. Notes show their Markdown and HTML layout, made from a short list of safe elements. Scripts, forms and pictures from the internet are left out, and links ask before they open | Container scripts leave notes in HTML, which nobody can read as plain text |
 
 ## Added since the draft
@@ -57,6 +58,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 28 Dec 2026 | After a save, the app says which changes wait for a restart, and that restarting from inside the VM is not enough | Proxmox VE keeps them until the VM is started again, which is easy to miss |
 | 28 Dec 2026 | A container's new disk is included in backups unless the user turns that off | Proxmox VE leaves extra disks out of a container's backups by default, which is easy to miss |
 | 28 Dec 2026 | Removing a disk takes two steps: detach it, which keeps its data, then delete it. The app does not detach the disk a guest starts from | A detached disk can be attached again. Proxmox VE takes a detached disk out of a VM's start order and does not put it back, so the VM would not start |
+| 28 Dec 2026 | A warning that names the disks a backup leaves out | Proxmox VE leaves out a container's extra disks unless told otherwise, and says so only in the log |
 
 ## Not considered in the draft
 
@@ -79,8 +81,8 @@ The only thing added to the draft after it was finished is the line at the top t
 | Sort the lists | Listings |
 | SPICE consoles | Console viewer selection |
 | Move disks to another storage, change tags and boot order, and add or remove other devices | F6 to F8 |
-| Backups | F11, F12 |
-| Progress and logs of tasks | F13. The app waits for power actions and shows errors, but not the log |
+| Restoring and deleting backups | An open question in the draft. The app does neither for now |
+| Logs of tasks other than backups | F13. The app waits for them and shows errors, but not the log |
 | Clipboard sharing with VMs | Further security requirements |
 | Independent security review | Further security requirements |
 | Export and import of VMs, and OpenID Connect sign-in | Planned for after the first release |

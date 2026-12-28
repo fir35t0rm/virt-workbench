@@ -747,6 +747,19 @@ dialog.settings {
   white-space: pre-wrap;
 }
 
+.settings .log {
+  height: 250px;
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  user-select: text;
+}
+
 .settings .choices {
   display: flex;
   flex-wrap: wrap;

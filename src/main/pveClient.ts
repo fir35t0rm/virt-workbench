@@ -1,5 +1,6 @@
 import https from 'node:https';
 import WebSocket from 'ws';
+import type { BackupList, NewBackup } from '../shared/backups.ts';
 import {
   EDIT_PRIVILEGES,
   type EditableSettings,
@@ -17,6 +18,7 @@ import type {
   SecondFactors,
 } from '../shared/types.ts';
 import { formatAddress, type HostTarget } from './address.ts';
+import { buildBackup, disksLeftOut, readBackup, readPercent, type BackupReply, type StorageReply } from './backups.ts';
 import { describeSettings, labelSetting, type PendingItem } from './guestSettings.ts';
 import { hasPrivilege, type PermissionMap } from './permissions.ts';
 import { buildChange, buildResizes, ISO_IMAGE, readEditable, type ConfigReply } from './settingsChange.ts';
@@ -36,6 +38,10 @@ const REBOOT_TIMEOUT_MS = 2 * 60 * 1000;
 const TASK_TIMEOUT_MS = 10 * 60 * 1000;
 /** Saving a lot of memory to a slow storage takes long. */
 const SNAPSHOT_TIMEOUT_MS = 60 * 60 * 1000;
+const BACKUP_POLL_MS = 1500;
+/** How many times in a row a host may fail to answer about a backup that it is working on. */
+const BACKUP_POLL_FAILURES = 20;
+const LOG_LINES_AT_ONCE = 500;
 const LIST_LAG_MS = 20_000;
 const CHANGED_ELSEWHERE =
   'Someone else changed these settings while this window was open, so nothing was saved. Check them, then save again.';
@@ -49,6 +55,9 @@ export class PveError extends Error {
     this.status = status;
   }
 }
+
+/** The host's own answer about a backup, as opposed to trouble with asking. */
+class BackupFailed extends Error {}
 
 interface TicketReply {
   username: string;
@@ -108,6 +117,8 @@ export class PveClient {
   #renewTimer: NodeJS.Timeout | undefined;
   /** When each guest last had a power action. Its status is then read directly for a while. */
   readonly #recent = new Map<number, number>();
+  /** The tasks of backups that run, by guest. */
+  readonly #backups = new Map<number, string>();
   /** Called when the host no longer accepts the session. */
   onSessionEnded: ((reason: string) => void) | undefined;
 
@@ -223,6 +234,7 @@ export class PveClient {
         tags: item.tags ? item.tags.split(/[;, ]+/).filter(Boolean) : [],
         canConsole: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Console'),
         canPower: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.PowerMgmt'),
+        canBackup: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Backup'),
         canSnapshot: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Snapshot'),
         canRevert: ['VM.Snapshot', 'VM.Snapshot.Rollback'].some((privilege) =>
           hasPrivilege(permissions, `/vms/${item.vmid}`, privilege),
@@ -382,6 +394,119 @@ export class PveClient {
     const { description = '' } = checkNotes(notes);
     const path = await this.#sameSnapshot(guest, choice);
     await this.#request('PUT', `${this.#guestPath(guest)}/snapshot${path}/config`, { description });
+  }
+
+  /** Lists the backups that the account may see, on every storage it may put backups on. */
+  async backups(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<BackupList> {
+    const [storages, config] = await Promise.all([this.#backupStorages(guest), this.#config(guest)]);
+    const unread: string[] = [];
+    const lists = await Promise.all(
+      storages.map(({ storage }) =>
+        this.#request<BackupReply[]>(
+          'GET',
+          `/nodes/${encodeURIComponent(guest.node)}/storage/${encodeURIComponent(storage)}/content?content=backup&vmid=${guest.vmid}`,
+        ).then(
+          (items) => items.map((item) => readBackup(storage, item)),
+          () => {
+            // One storage that does not answer must not hide the others.
+            unread.push(storage);
+            return [];
+          },
+        ),
+      ),
+    );
+    return {
+      backups: lists.flat().sort((a, b) => b.taken - a.taken),
+      storages: storages.map(({ storage, avail }) => ({ id: storage, free: avail ?? null })),
+      unread: unread.sort(),
+      leftOut: disksLeftOut(guest.type, config),
+    };
+  }
+
+  async #backupStorages({ node }: Pick<Guest, 'node'>): Promise<StorageReply[]> {
+    const [storages, permissions] = await Promise.all([
+      this.#request<StorageReply[]>('GET', `/nodes/${encodeURIComponent(node)}/storage?content=backup&enabled=1`),
+      this.#request<PermissionMap>('GET', '/access/permissions'),
+    ]);
+    return storages.filter(
+      ({ storage, active }) =>
+        active !== 0 && hasPrivilege(permissions, `/storage/${storage}`, 'Datastore.AllocateSpace'),
+    );
+  }
+
+  /** Makes a backup and waits for it. Passes on the host's log as it grows. */
+  async backUp(
+    guest: Pick<Guest, 'node' | 'type' | 'vmid'>,
+    backup: NewBackup,
+    onLog: (lines: string[], percent: number | null) => void,
+  ): Promise<void> {
+    if (this.#backups.has(guest.vmid)) throw new Error('A backup of this guest is already running.');
+    const storage = (await this.#backupStorages(guest)).find((item) => item.storage === backup.storage);
+    if (!storage) throw new Error('Choose a storage for the backup.');
+    const node = `/nodes/${encodeURIComponent(guest.node)}`;
+    const task = await this.#request<string>('POST', `${node}/vzdump`, buildBackup(guest.vmid, backup, storage));
+    // The host answers "OK" if it found nothing to back up, such as when the guest has just moved.
+    if (!task.startsWith('UPID:')) throw new Error('The host did not start a backup. Refresh and try again.');
+    this.#backups.set(guest.vmid, task);
+    try {
+      await this.#followBackup(`${node}/tasks/${encodeURIComponent(task)}`, onLog);
+    } finally {
+      this.#backups.delete(guest.vmid);
+      // In the mode "stop", the guest has been off and on.
+      this.#recent.set(guest.vmid, Date.now());
+    }
+  }
+
+  async stopBackup({ node, vmid }: Pick<Guest, 'node' | 'vmid'>): Promise<void> {
+    const task = this.#backups.get(vmid);
+    if (!task) throw new Error('No backup of this guest is running.');
+    await this.#request('DELETE', `/nodes/${encodeURIComponent(node)}/tasks/${encodeURIComponent(task)}`);
+  }
+
+  async #followBackup(task: string, onLog: (lines: string[], percent: number | null) => void): Promise<void> {
+    let seen = 0;
+    let failures = 0;
+    let percent: number | null = null;
+    const readLog = async () => {
+      while (true) {
+        const reply = await this.#request<{ n: number; t: string }[]>(
+          'GET',
+          `${task}/log?start=${seen}&limit=${LOG_LINES_AT_ONCE}`,
+        );
+        // The host answers with one line that says so when there is nothing new.
+        const lines = reply.filter((line) => line.n > seen && line.t !== 'no content').map((line) => line.t);
+        if (lines.length === 0) return;
+        seen += lines.length;
+        percent = readPercent(lines) ?? percent;
+        onLog(lines, percent);
+        if (lines.length < LOG_LINES_AT_ONCE) return;
+      }
+    };
+    while (true) {
+      try {
+        const state = await this.#request<{ status: string; exitstatus?: string }>('GET', `${task}/status`);
+        await readLog();
+        failures = 0;
+        if (state.status === 'stopped') {
+          const result = state.exitstatus ?? 'no result given';
+          if (result === 'OK' || result.startsWith('WARNINGS')) return;
+          throw new BackupFailed(
+            /interrupted by signal|unexpected status/.test(result)
+              ? 'The backup was stopped before it finished.'
+              : `The host reported: ${result}`,
+          );
+        }
+      } catch (error) {
+        if (error instanceof BackupFailed) throw error;
+        if (!this.#ticket) {
+          throw new Error('You were signed out. The backup may still be running on the host.');
+        }
+        if (++failures > BACKUP_POLL_FAILURES) {
+          throw new Error('The host stopped answering. The backup may still be running there.');
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, BACKUP_POLL_MS));
+    }
   }
 
   /** Gives the path of a snapshot, if it is still the one the user chose. */

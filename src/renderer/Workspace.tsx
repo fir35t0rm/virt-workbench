@@ -8,6 +8,7 @@ import {
 } from 'react';
 import type { Guest, Result, SessionInfo } from '../shared/types.ts';
 import { AboutDialog } from './AboutDialog.tsx';
+import { BACKING_UP, BackupsDialog } from './BackupsDialog.tsx';
 import type { Session } from './App.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { ConsoleView, type ConsoleHandle } from './ConsoleView.tsx';
@@ -76,8 +77,13 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
   const [editing, setEditing] = useState<Guest | null>(null);
   /** The guest whose snapshots are open. */
   const [snapshotsOf, setSnapshotsOf] = useState<Guest | null>(null);
-  const latestSnapshotsOf = useRef(snapshotsOf);
-  latestSnapshotsOf.current = snapshotsOf;
+  /** The guest whose backups are open. */
+  const [backupsOf, setBackupsOf] = useState<Guest | null>(null);
+  /** The guest whose window with longer tasks is open. */
+  const latestTasksOf = useRef<Guest | null>(null);
+  latestTasksOf.current = snapshotsOf ?? backupsOf;
+  /** The host's log of the last backup of each guest, while the app is open. */
+  const [backupLogs, setBackupLogs] = useState<Record<string, string[]>>({});
   /** Goes up with each save, so that the settings on screen are read again. */
   const [saves, setSaves] = useState(0);
   /** What the user should know after a save. */
@@ -110,6 +116,17 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
     return unsubscribe;
   }, []);
 
+
+  useEffect(
+    () =>
+      window.api.onBackupProgress(({ server, vmid, lines, percent }) => {
+        const key = guestKey({ server, vmid });
+        setBackupLogs((all) => ({ ...all, [key]: [...(all[key] ?? []), ...lines] }));
+        if (percent === null) return;
+        setProgress((all) => (key in all ? { ...all, [key]: `${BACKING_UP} ${percent}%` } : all));
+      }),
+    [],
+  );
 
   const hasTabs = tabs.length > 0;
   useEffect(
@@ -163,7 +180,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
     setProgress(({ [key]: _done, ...others }) => others);
     setSaves((count) => count + 1);
     if (result.ok) return '';
-    const open = latestSnapshotsOf.current;
+    const open = latestTasksOf.current;
     if (!open || guestKey(open) !== key) {
       setActionError(`${label} did not work for ${guest.vmid} ${guest.name} on ${serverName(guest.server)}. ${result.error}`);
     }
@@ -255,6 +272,20 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
     }));
   }
 
+  /** Backs up as `work` does, with a new log. */
+  function workWithLog(...[guest, ...rest]: Parameters<typeof work>): Promise<string> {
+    setBackupLogs((all) => ({ ...all, [guestKey(guest)]: [] }));
+    return work(guest, ...rest);
+  }
+
+  function backupsItem(guest: Guest | undefined): MenuItem {
+    return {
+      label: 'Backups',
+      problem: guest ? '' : NO_GUEST,
+      onSelect: () => guest && setBackupsOf(guest),
+    };
+  }
+
   function snapshotsItem(guest: Guest | undefined): MenuItem {
     return {
       label: 'Snapshots',
@@ -277,6 +308,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
       { label: 'Open console', problem: consoleProblem(guest), onSelect: () => openTab(guest) },
       ...powerItems(guest),
       snapshotsItem(guest),
+      backupsItem(guest),
       settingsItem(guest),
     ];
   }
@@ -402,6 +434,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           onSelect: () => activeConsole?.sendCtrlAltDel?.(),
         },
         snapshotsItem(active),
+        backupsItem(active),
         settingsItem(active),
       ],
     },
@@ -468,6 +501,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           onAction={request}
           onConnect={() => onConnect()}
           onSnapshots={() => active && setSnapshotsOf(active)}
+          onBackups={() => active && setBackupsOf(active)}
           consoleShown={consoleShown}
           consoleViewProblem={consoleViewProblem}
           onConsoleView={toggleConsole}
@@ -588,6 +622,15 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           progress={progress[guestKey(snapshotsOf)]}
           onWork={work}
           onClose={() => setSnapshotsOf(null)}
+        />
+      )}
+      {backupsOf && (
+        <BackupsDialog
+          guest={listed(backupsOf) ?? backupsOf}
+          progress={progress[guestKey(backupsOf)]}
+          log={backupLogs[guestKey(backupsOf)] ?? []}
+          onWork={workWithLog}
+          onClose={() => setBackupsOf(null)}
         />
       )}
       {removing !== null && (
