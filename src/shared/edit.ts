@@ -33,18 +33,38 @@ export interface EditableDisk {
   id: string;
   label: string;
   storage: string;
+  /** Its name on the storage, such as "local-lvm:vm-101-disk-1". */
+  volume: string;
   /** In GiB. */
   size: number;
+  /** The guest starts from it, so it can't be detached here. */
+  starts: boolean;
+}
+
+/** A disk that was detached. The guest does not use it, but its data is still on the storage. */
+export interface UnusedDisk {
+  id: string;
+  label: string;
+  storage: string;
+  volume: string;
+}
+
+/** Containers only: the folder a disk appears as, and whether backups include it. */
+export interface DiskFolder {
+  path?: string;
+  backup?: boolean;
+}
+
+/** An unused disk to attach again. */
+export interface AttachDisk extends DiskFolder {
+  volume: string;
 }
 
 /** A disk to add. */
-export interface NewDisk {
+export interface NewDisk extends DiskFolder {
   storage: string;
   /** In GiB. */
   size: number;
-  /** Containers only: the folder it appears as, and whether backups include it. */
-  path?: string;
-  backup?: boolean;
 }
 
 export interface EditableDrive {
@@ -96,6 +116,7 @@ export interface EditableSettings {
   cores: number | null;
   /** Disks that can be enlarged. Leaves out folders of the host, and disks passed through whole. */
   disks: EditableDisk[];
+  unused: UnusedDisk[];
   drives: EditableDrive[];
   adapters: EditableAdapter[];
   name: string;
@@ -127,10 +148,18 @@ export interface EditChoices {
 
 /** Only what the user changed. */
 export interface SettingsChange
-  extends Partial<Omit<EditableSettings, 'type' | 'digest' | 'disks' | 'drives' | 'adapters'>> {
+  extends Partial<Omit<EditableSettings, 'type' | 'digest' | 'disks' | 'unused' | 'drives' | 'adapters'>> {
   /** The new size in GiB, by disk. */
   disks?: Record<string, number>;
   newDisk?: NewDisk;
+  /**
+   * The next three go by the disk's name in the configuration. Unused disks are numbered, and a
+   * number can be used again, so the volume says which disk was meant.
+   */
+  detach?: Record<string, string>;
+  attach?: Record<string, AttachDisk>;
+  /** Deletes the disk and its data for good. */
+  destroy?: Record<string, string>;
   /** The new image, by drive. */
   drives?: Record<string, string>;
   adapters?: Record<string, AdapterChange>;

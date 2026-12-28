@@ -5,6 +5,8 @@ import {
   VM_SYSTEMS,
   type AdapterChange,
   type Addresses,
+  type AttachDisk,
+  type DiskFolder,
   type EditableAdapter,
   type EditableDisk,
   type EditableDrive,
@@ -14,8 +16,10 @@ import {
   type NewDisk,
   type SettingsChange,
   type StorageChoice,
+  type UnusedDisk,
 } from '../shared/edit.ts';
 import type { DeviceKind, Guest } from '../shared/types.ts';
+import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { DeviceIcon } from './GuestDetails.tsx';
 import { serverName } from './guestActions.ts';
 
@@ -49,6 +53,38 @@ function imageName(image: string): string {
   return image.slice(image.lastIndexOf('/') + 1);
 }
 
+/** Takes one entry out of a list that goes by name. */
+function without<T>(list: Record<string, T> | undefined, id: string): Record<string, T> {
+  const { [id]: _old, ...others } = list ?? {};
+  return others;
+}
+
+/** What the user must agree to before a save that takes disks away, or null if it takes none. */
+function askAboutDisks(guest: Guest, base: EditableSettings, change: SettingsChange) {
+  const named = (disks: { id: string; label: string; volume: string }[], ids?: Record<string, unknown>) =>
+    disks.filter((disk) => ids?.[disk.id] !== undefined).map((disk) => `"${disk.label}" (${disk.volume})`);
+  const detached = named(base.disks, change.detach);
+  const deleted = named(base.unused, change.destroy);
+  if (detached.length + deleted.length === 0) return null;
+  const parts = [`Server: ${serverName(guest.server)}.`];
+  if (deleted.length > 0) {
+    parts.push(`${deleted.join(' and ')} and everything on it will be deleted for good. Only a backup can bring it back.`);
+  }
+  if (detached.length > 0) {
+    parts.push(`${detached.join(' and ')} will be detached. The data stays on the storage, and you can attach it again.`);
+    if (guest.type === 'qemu' && guest.status === 'running') {
+      parts.push("Unmount it in the VM's own operating system first, or you may lose data.");
+    }
+  }
+  const action = deleted.length > 0 ? 'Delete' : 'Detach';
+  const count = deleted.length || detached.length;
+  return {
+    title: `${action} ${count === 1 ? 'a disk' : `${count} disks`} of ${guest.vmid} ${guest.name}?`,
+    text: parts.join(' '),
+    confirmLabel: action,
+  };
+}
+
 /** Changes a guest's settings. Nothing is sent until Save. */
 export function SettingsDialog({ guest, onClose, onSaved }: Props) {
   const { server, vmid } = guest;
@@ -62,6 +98,8 @@ export function SettingsDialog({ guest, onClose, onSaved }: Props) {
   const [open, setOpen] = useState('memory');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** Set while the user is asked about disks. */
+  const [asking, setAsking] = useState(false);
 
   const read = useCallback(async () => {
     const result = await window.api.editableSettings(server, vmid);
@@ -79,8 +117,14 @@ export function SettingsDialog({ guest, onClose, onSaved }: Props) {
     });
   }, [read, server, vmid]);
 
-  async function save(event: FormEvent) {
+  function submit(event: FormEvent) {
     event.preventDefault();
+    if (question) setAsking(true);
+    else void save();
+  }
+
+  async function save() {
+    setAsking(false);
     if (!base || busy) return;
     setBusy(true);
     setError('');
@@ -93,6 +137,19 @@ export function SettingsDialog({ guest, onClose, onSaved }: Props) {
     const added = fresh.ok && change.newDisk && fresh.value.disks.some((disk) => !known.has(disk.id));
     // Saving again must not add a second one.
     if (added) setChange(({ newDisk: _added, ...others }) => others);
+    // Leave out what is done, or about a disk that is no longer the same one.
+    if (fresh.ok) {
+      const keep = <T,>(list: Record<string, T> | undefined, disks: UnusedDisk[], volume: (item: T) => string) =>
+        Object.fromEntries(
+          Object.entries(list ?? {}).filter(([id, item]) => disks.some((disk) => disk.id === id && disk.volume === volume(item))),
+        );
+      setChange((old) => ({
+        ...old,
+        detach: keep(old.detach, fresh.value.disks, String),
+        destroy: keep(old.destroy, fresh.value.unused, String),
+        attach: keep(old.attach, fresh.value.unused, (item) => item.volume),
+      }));
+    }
     setError(added ? `${result.error} The new disk was added, but check it before you use it.` : result.error);
   }
 
@@ -100,88 +157,94 @@ export function SettingsDialog({ guest, onClose, onSaved }: Props) {
   const section = sections.find((item) => item.id === open) ?? sections[0];
   const allowed = section && guest.canEdit.includes(section.part);
   const changed = sections.some((item) => item.changed);
+  const question = base && askAboutDisks(guest, base, change);
 
   return (
-    <dialog
-      ref={dialog}
-      className="card settings"
-      aria-labelledby="settings-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
-      }}
-    >
-      <h2 id="settings-title">
-        Settings of {vmid} {guest.name}
-      </h2>
-      <p className="muted">Server: {serverName(server)}</p>
-      {error && (
-        <p className="message" role="alert">
-          {error}
-        </p>
-      )}
-      {!base && !error && <p className="muted">Loading settings…</p>}
-      {/* The app checks the values itself, because a browser can't point at a part that isn't open. */}
-      <form onSubmit={(event) => void save(event)} noValidate>
-        {section && (
-          <div className="sections">
-            <nav aria-label="Parts of the settings">
-              {sections.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-section={item.id}
-                  aria-current={item.id === section.id}
-                  onClick={() => setOpen(item.id)}
-                >
-                  <DeviceIcon kind={item.icon} />
-                  <span>
-                    {item.label}
-                    {item.changed && ' (changed)'}
-                  </span>
-                  <span className="muted">{item.value}</span>
-                </button>
-              ))}
-              {!change.newDisk && (
-                <button
-                  type="button"
-                  className="add"
-                  aria-disabled={!guest.canEdit.includes('disk')}
-                  title={guest.canEdit.includes('disk') ? '' : `Your account needs ${EDIT_PRIVILEGES.disk}.`}
-                  onClick={() => {
-                    if (!guest.canEdit.includes('disk')) return;
-                    setChange((old) => ({
-                      ...old,
-                      newDisk: { storage: '', size: 8, ...(guest.type === 'lxc' && { path: '', backup: true }) },
-                    }));
-                    setOpen('new-disk');
-                  }}
-                >
-                  Add disk
-                </button>
-              )}
-            </nav>
-            <fieldset disabled={!allowed || busy} key={section.id}>
-              <legend>{section.label}</legend>
-              {!allowed && (
-                <p className="advice">
-                  Your account can't change this. It needs {EDIT_PRIVILEGES[section.part]}.
-                </p>
-              )}
-              {section.fields}
-            </fieldset>
-          </div>
+    <>
+      <dialog
+        ref={dialog}
+        className="card settings"
+        aria-labelledby="settings-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!busy) onClose();
+        }}
+      >
+        <h2 id="settings-title">
+          Settings of {vmid} {guest.name}
+        </h2>
+        <p className="muted">Server: {serverName(server)}</p>
+        {error && (
+          <p className="message" role="alert">
+            {error}
+          </p>
         )}
-        <div className="actions">
-          <button type="button" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={!changed || busy}>
-            {busy ? 'Saving…' : 'Save'}
-          </button>
-        </div>
-      </form>
-    </dialog>
+        {!base && !error && <p className="muted">Loading settings…</p>}
+        {/* The app checks the values itself, because a browser can't point at a part that isn't open. */}
+        <form onSubmit={submit} noValidate>
+          {section && (
+            <div className="sections">
+              <nav aria-label="Parts of the settings">
+                {sections.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-section={item.id}
+                    aria-current={item.id === section.id}
+                    onClick={() => setOpen(item.id)}
+                  >
+                    <DeviceIcon kind={item.icon} />
+                    <span>
+                      {item.label}
+                      {item.changed && ' (changed)'}
+                    </span>
+                    <span className="muted">{item.value}</span>
+                  </button>
+                ))}
+                {!change.newDisk && (
+                  <button
+                    type="button"
+                    className="add"
+                    aria-disabled={!guest.canEdit.includes('disk')}
+                    title={guest.canEdit.includes('disk') ? '' : `Your account needs ${EDIT_PRIVILEGES.disk}.`}
+                    onClick={() => {
+                      if (!guest.canEdit.includes('disk')) return;
+                      setChange((old) => ({
+                        ...old,
+                        newDisk: { storage: '', size: 8, ...(guest.type === 'lxc' && { path: '', backup: true }) },
+                      }));
+                      setOpen('new-disk');
+                    }}
+                  >
+                    Add disk
+                  </button>
+                )}
+              </nav>
+              <fieldset disabled={!allowed || busy} key={section.id}>
+                <legend>{section.label}</legend>
+                {!allowed && (
+                  <p className="advice">
+                    Your account can't change this. It needs {EDIT_PRIVILEGES[section.part]}.
+                  </p>
+                )}
+                {section.fields}
+              </fieldset>
+            </div>
+          )}
+          <div className="actions">
+            <button type="button" onClick={onClose} disabled={busy}>
+              Cancel
+            </button>
+            <button type="submit" className="primary" disabled={!changed || busy}>
+              {busy ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </form>
+      </dialog>
+      {asking && question && (
+        <ConfirmDialog {...question} onCancel={() => setAsking(false)} onConfirm={() => void save()} />
+      )}
+    </>
   );
 }
 
@@ -285,19 +348,65 @@ function listSections(
     },
     ...base.disks.map((disk): Section => {
       const size = change.disks?.[disk.id] ?? disk.size;
+      const detached = change.detach?.[disk.id] !== undefined;
       return {
         id: disk.id,
         part: 'disk',
         icon: 'disk',
         label: disk.label,
-        value: `${inGibShort(size)} on ${disk.storage}`,
-        changed: !same(size, disk.size),
+        value: detached ? 'Will be detached' : `${inGibShort(size)} on ${disk.storage}`,
+        changed: detached || !same(size, disk.size),
         fields: (
           <DiskFields
             disk={disk}
             size={size}
-            container={container}
+            guest={guest}
+            detached={detached}
+            isProtected={base.protection}
             onChange={(chosen) => setChange((old) => ({ ...old, disks: { ...old.disks, [disk.id]: chosen } }))}
+            onDetach={(on) =>
+              setChange((old) => ({
+                ...old,
+                detach: { ...without(old.detach, disk.id), ...(on && { [disk.id]: disk.volume }) },
+              }))
+            }
+          />
+        ),
+      };
+    }),
+    ...base.unused.map((disk): Section => {
+      const attach = change.attach?.[disk.id];
+      const destroyed = change.destroy?.[disk.id] !== undefined;
+      return {
+        id: disk.id,
+        part: 'disk',
+        icon: 'unused',
+        label: disk.label,
+        value: destroyed ? 'Will be deleted' : attach ? 'Will be attached' : `On ${disk.storage}`,
+        changed: destroyed || attach !== undefined,
+        fields: (
+          <UnusedFields
+            disk={disk}
+            attach={attach}
+            destroyed={destroyed}
+            isProtected={base.protection}
+            onAttach={(part) =>
+              setChange((old) => ({
+                ...old,
+                attach: {
+                  ...without(old.attach, disk.id),
+                  ...(part && {
+                    [disk.id]: { volume: disk.volume, ...(container && { path: '', backup: true }), ...attach, ...part },
+                  }),
+                },
+              }))
+            }
+            onDestroy={(on) =>
+              setChange((old) => ({
+                ...old,
+                destroy: { ...without(old.destroy, disk.id), ...(on && { [disk.id]: disk.volume }) },
+              }))
+            }
           />
         ),
       };
@@ -553,11 +662,31 @@ function CheckField({ name, label, checked, onChange }: CheckProps) {
 interface DiskProps {
   disk: EditableDisk;
   size: number;
-  container: boolean;
+  guest: Guest;
+  detached: boolean;
+  isProtected: boolean;
   onChange: (size: number) => void;
+  onDetach: (on: boolean) => void;
 }
 
-function DiskFields({ disk, size, container, onChange }: DiskProps) {
+const PROTECTED = 'Protection is on, so disks cannot be detached or deleted. Turn it off under Options and save first.';
+
+function DiskFields({ disk, size, guest, detached, isProtected, onChange, onDetach }: DiskProps) {
+  const container = guest.type === 'lxc';
+  if (detached) {
+    return (
+      <>
+        <p className="advice" role="status">
+          This disk is detached when you save. Its data stays on {disk.storage}, and you can attach it
+          again or delete it later.
+          {container && guest.status === 'running' && ' The container keeps it until it next starts.'}
+        </p>
+        <button type="button" onClick={() => onDetach(false)}>
+          Keep it attached
+        </button>
+      </>
+    );
+  }
   return (
     <>
       <NumberField
@@ -578,6 +707,95 @@ function DiskFields({ disk, size, container, onChange }: DiskProps) {
           </p>
         )}
       </div>
+      {disk.starts && (
+        <p className="muted">
+          The {container ? 'container' : 'VM'} starts from this disk, so it can't be detached here.
+        </p>
+      )}
+      {!disk.starts && isProtected && <p className="muted">{PROTECTED}</p>}
+      {!disk.starts && !isProtected && (
+        <button type="button" onClick={() => onDetach(true)}>
+          Detach this disk
+        </button>
+      )}
+    </>
+  );
+}
+
+interface UnusedProps {
+  disk: UnusedDisk;
+  attach: AttachDisk | undefined;
+  destroyed: boolean;
+  isProtected: boolean;
+  /** Null to leave it unused. */
+  onAttach: (part: DiskFolder | null) => void;
+  onDestroy: (on: boolean) => void;
+}
+
+function UnusedFields({ disk, attach, destroyed, isProtected, onAttach, onDestroy }: UnusedProps) {
+  if (destroyed) {
+    return (
+      <>
+        <p className="message" role="status">
+          This disk and everything on it are deleted for good when you save. Only a backup can bring
+          them back.
+        </p>
+        <p className="mono">{disk.volume}</p>
+        <button type="button" onClick={() => onDestroy(false)}>
+          Keep it
+        </button>
+      </>
+    );
+  }
+  if (attach) {
+    return (
+      <>
+        <p>This disk is attached again when you save, with its data.</p>
+        <FolderFields {...attach} onChange={onAttach} />
+        <button type="button" onClick={() => onAttach(null)}>
+          Leave it unused
+        </button>
+      </>
+    );
+  }
+  return (
+    <>
+      <p>This guest doesn't use this disk, but its data is still on the storage:</p>
+      <p className="mono">{disk.volume}</p>
+      <div className="choices">
+        <button type="button" onClick={() => onAttach({})}>
+          Attach it again
+        </button>
+        {!isProtected && (
+          <button type="button" onClick={() => onDestroy(true)}>
+            Delete it for good
+          </button>
+        )}
+      </div>
+      {isProtected && <p className="muted">{PROTECTED}</p>}
+    </>
+  );
+}
+
+/** For containers. A virtual machine's disk has no folder, so this shows nothing. */
+function FolderFields({ path, backup, onChange }: DiskFolder & { onChange: (part: DiskFolder) => void }) {
+  if (path === undefined) return null;
+  return (
+    <>
+      <TextField
+        name="path"
+        label="Folder in the container"
+        value={path}
+        placeholder="/data"
+        hint="If the folder already has files, they are hidden while the disk is there."
+        onChange={(value) => onChange({ path: value })}
+      />
+      <CheckField
+        name="backup"
+        label="Include this disk in backups"
+        checked={backup === true}
+        onChange={(value) => onChange({ backup: value })}
+      />
     </>
   );
 }
@@ -609,24 +827,7 @@ function NewDiskFields({ disk, storages, onChange, onRemove }: NewDiskProps) {
         </span>
       </label>
       <NumberField name="newSize" label="Size in GiB" value={disk.size} onChange={(size) => onChange({ size })} />
-      {disk.path !== undefined && (
-        <>
-          <TextField
-            name="path"
-            label="Folder in the container"
-            value={disk.path}
-            placeholder="/data"
-            hint="If the folder already has files, they are hidden while the disk is there."
-            onChange={(path) => onChange({ path })}
-          />
-          <CheckField
-            name="backup"
-            label="Include this disk in backups"
-            checked={disk.backup === true}
-            onChange={(backup) => onChange({ backup })}
-          />
-        </>
-      )}
+      <FolderFields path={disk.path} backup={disk.backup} onChange={onChange} />
       {disk.path === undefined && (
         <p className="muted">The VM sees it as an empty disk. Format it in the VM's own operating system.</p>
       )}

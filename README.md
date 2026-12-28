@@ -158,7 +158,8 @@ To add another server, choose **File > Connect to server**.
 - **See a guest's settings:** select a guest that is off, and its tab shows them. For a running guest, select **Show or hide console view** in the toolbar, or **View > Console view**. You see its settings beside a dimmed picture of its screen, which ignores your keyboard and mouse. Select **Show console** to go back.
 - **Change a guest's settings:** right-click the guest and select **Settings**, or select **Change settings** beside its devices. You can change its memory, processors, network, options and notes. You can also change a VM's CD/DVD image, and a container's swap, IP addresses, host name and DNS. Nothing is sent until you select **Save**. Some changes to a running guest wait until it next starts, and the app says which. Others apply at once, such as a running container's memory and addresses.
 - **Enlarge a disk:** open **Settings**, select the disk and enter its new size. A disk can't be made smaller again. A container can use the new space straight away. For a VM, also enlarge the partition in its own operating system.
-- **Add a disk:** open **Settings** and select **Add disk**. Choose a storage and a size. For a container, also enter the folder where the disk appears. Backups include a container's new disk unless you untick that. Disks can't be removed or moved in the app yet.
+- **Add a disk:** open **Settings** and select **Add disk**. Choose a storage and a size. For a container, also enter the folder where the disk appears. Backups include a container's new disk unless you untick that.
+- **Remove a disk:** this takes two steps. In **Settings**, select the disk and then **Detach this disk**. The guest loses it, but its data stays on the storage as an unused disk. From there, you can select **Attach it again**, or **Delete it for good**. The app asks you to confirm both detaching and deleting. Only a backup can bring back a deleted disk. The app doesn't detach the disk that a guest starts from, and disks can't be moved to another storage yet.
 - **Read a guest's notes:** they are below its devices, with their Markdown or HTML layout. Pictures from the internet are not loaded, so you see their description instead. A link shows its full address and asks before it opens in your browser.
 - **Close a tab:** this closes only the console. The guest keeps running.
 - **Disconnect from a server:** right-click its name in the sidebar, or use the **File** menu. A server you chose to have remembered stays in the sidebar as disconnected, and is still there when you next open the app. Select it to sign in again. The app doesn't contact it until you do.
@@ -209,7 +210,7 @@ To change a guest's settings, it also needs the ones for the parts you want to c
 | --- | --- |
 | `VM.Config.Memory` | Memory, and a container's swap |
 | `VM.Config.CPU` | Processors |
-| `VM.Config.Disk` | Disks. It also needs `Datastore.AllocateSpace` on their storage |
+| `VM.Config.Disk` | Disks. To add, enlarge or delete one, it also needs `Datastore.AllocateSpace` on their storage |
 | `VM.Config.CDROM` | A VM's CD/DVD image. To see ISO images, it also needs `Datastore.Audit` on their storage |
 | `VM.Config.Network` | Network adapters, and a container's host name and DNS. For an adapter, it also needs `SDN.Use` on the bridge, such as `/sdn/zones/localnetwork/vmbr0` |
 | `VM.Config.Options` | Start at boot, protection and notes, and a VM's name, operating system and guest agent |
@@ -238,7 +239,7 @@ pveum acl modify /sdn/zones/localnetwork/vmbr0 --users jsmith@pve --roles VirtWo
 
 A role given on one guest replaces the ones the user has from higher up, such as on `/vms`. That is why the second role repeats the first three privileges.
 
-Proxmox VE has no limit on how much of a storage one user can fill. Leave out `VirtWorkbenchDisk` and `VM.Config.Disk` for people who don't need to add or enlarge disks.
+Proxmox VE has no limit on how much of a storage one user can fill. Leave out `VirtWorkbenchDisk` and `VM.Config.Disk` for people who don't need to change disks. With both, a user can also delete the disks of guests they may change.
 
 Avoid using `root@pam` for everyday work.
 

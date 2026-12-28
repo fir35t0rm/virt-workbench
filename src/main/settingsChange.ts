@@ -6,10 +6,11 @@ import { isIPv4, isIPv6 } from 'node:net';
 import {
   VM_SYSTEMS,
   type Addresses,
+  type DiskFolder,
   type EditableDisk,
   type EditableSettings,
-  type NewDisk,
   type SettingsChange,
+  type UnusedDisk,
 } from '../shared/edit.ts';
 import type { Guest } from '../shared/types.ts';
 import { isOn, labelDevice, parse } from './guestSettings.ts';
@@ -57,15 +58,29 @@ function imageOf(key: string, value: string): string | null {
   return first || (options.get('file') ?? 'none');
 }
 
-/** A disk that the host can enlarge, or null for anything else. */
-function diskOf(type: Guest['type'], key: string, value: string): EditableDisk | null {
-  if (!(type === 'lxc' ? /^(rootfs|mp\d+)$/ : /^(ide|sata|scsi|virtio)\d+$/).test(key)) return null;
+/** The names of the disks a virtual machine starts from. */
+function startsFrom(config: ConfigReply): string[] {
+  const order = parse(text(config, 'boot')).options.get('order');
+  if (order !== undefined) return order.split(';');
+  // Without an order, the host takes this one, or else the first.
+  return [text(config, 'bootdisk') || 'first'];
+}
+
+const volumeOf = (value: string): string => {
   const { first, options } = parse(value);
+  return first || (options.get('file') ?? options.get('volume') ?? '');
+};
+
+/** A disk that the host can enlarge, or null for anything else. */
+function diskOf(type: Guest['type'], key: string, value: string): Omit<EditableDisk, 'starts'> | null {
+  if (!(type === 'lxc' ? /^(rootfs|mp\d+)$/ : /^(ide|sata|scsi|virtio)\d+$/).test(key)) return null;
+  const { options } = parse(value);
   if (options.get('media') === 'cdrom') return null;
-  const storage = /^([^:/]+):/.exec(first || (options.get('file') ?? options.get('volume') ?? ''))?.[1];
+  const volume = volumeOf(value);
+  const storage = /^([^:/]+):/.exec(volume)?.[1];
   const [, number, unit = ''] = /^(\d+(?:\.\d+)?)([KMGT]?)$/.exec(options.get('size') ?? '') ?? [];
   if (!storage || !number) return null;
-  return { id: key, label: labelDevice(type, key, value), storage, size: Number(number) * UNITS_IN_GIB[unit]! };
+  return { id: key, label: labelDevice(type, key, value), storage, volume, size: Number(number) * UNITS_IN_GIB[unit]! };
 }
 
 /** Where each part of an adapter's addresses is kept. */
@@ -77,6 +92,10 @@ export function readEditable(type: Guest['type'], config: ConfigReply): Editable
   if (!digest) throw new Error('The host did not say which version of the settings this is.');
   const least = Number(config.balloon ?? 0);
   const keys = Object.keys(config).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const disks = keys.flatMap((id) => diskOf(type, id, text(config, id)) ?? []);
+  const starting = container ? ['rootfs'] : startsFrom(config);
+  if (starting[0] === 'first') starting[0] = disks[0]?.id ?? '';
+  const used = new Set(keys.filter((id) => !/^unused\d+$/.test(id)).map((id) => volumeOf(text(config, id))));
   return {
     type,
     digest,
@@ -85,10 +104,17 @@ export function readEditable(type: Guest['type'], config: ConfigReply): Editable
     swap: container ? Number(config.swap ?? 512) : null,
     sockets: container ? null : Number(config.sockets ?? 1),
     cores: container && config.cores === undefined ? null : Number(config.cores ?? 1),
-    disks: keys
-      .flatMap((id) => diskOf(type, id, text(config, id)) ?? [])
+    disks: disks
+      .map((disk) => ({ ...disk, starts: starting.includes(disk.id) }))
       // The disk a container starts from goes first.
       .sort((a, b) => Number(b.id === 'rootfs') - Number(a.id === 'rootfs')),
+    unused: keys.flatMap((id): UnusedDisk[] => {
+      const volume = /^unused\d+$/.test(id) ? volumeOf(text(config, id)) : '';
+      const storage = /^([^:/]+):/.exec(volume)?.[1];
+      // One that has been attached again can stay in this list until a restart.
+      if (!storage || used.has(volume)) return [];
+      return [{ id, label: labelDevice(type, id, text(config, id)), storage, volume }];
+    }),
     drives: keys.flatMap((id) => {
       const image = container ? null : imageOf(id, text(config, id));
       return image === null ? [] : [{ id, label: labelDevice('qemu', id, text(config, id)), image }];
@@ -185,6 +211,7 @@ export function buildResizes(
 ): { disk: string; size: string }[] {
   const { disks } = readEditable(type, config);
   return Object.entries(change.disks ?? {}).flatMap(([id, size]) => {
+    if (change.detach?.[id] !== undefined) return [];
     const disk = disks.find((item) => item.id === id);
     if (!disk) throw new Error('That disk is no longer there, or it cannot be enlarged.');
     if (size === disk.size) return [];
@@ -198,17 +225,16 @@ export function buildResizes(
 }
 
 /**
- * The line for a new disk, and the first free place for it. `taken` has every name in use, with
- * those that wait for a restart.
+ * Finds the first free place for a disk, and completes its line. `source` is a volume, or a
+ * storage and a size. `taken` has every name in use, with those that wait for a restart.
  */
 function placeDisk(
   type: Guest['type'],
   config: ConfigReply,
-  { storage, size, path, backup }: NewDisk,
+  source: string,
+  { path, backup }: DiskFolder,
   taken: string[],
 ): [string, string] {
-  if (!STORAGE.test(String(storage))) throw new Error('Choose a storage for the new disk.');
-  const line = `${storage}:${wholeNumber(size, 1, MAX_DISK, 'The size of the new disk in GiB')}`;
   const free = (name: string, slots: number) => {
     const used = new Set([...taken, ...Object.keys(config)]);
     const slot = Array.from({ length: slots }, (_, number) => `${name}${number}`).find((key) => !used.has(key));
@@ -218,19 +244,28 @@ function placeDisk(
   if (type === 'lxc') {
     const folder = String(path ?? '').trim().replace(/(?<=.)\/+$/, '');
     if (!FOLDER.test(folder)) {
-      throw new Error('Enter the folder where the new disk appears in the container, such as "/data". It cannot have spaces or commas.');
+      throw new Error('Enter the folder where the disk appears in the container, such as "/data". It cannot have spaces or commas.');
     }
     const same = Object.keys(config).some(
       (key) => /^mp\d+$/.test(key) && parse(text(config, key)).options.get('mp')?.replace(/\/+$/, '') === folder,
     );
     if (same) throw new Error(`Another disk already appears at ${folder}.`);
-    return [free('mp', MOUNT_POINTS), `${line},mp=${folder}${backup === false ? '' : ',backup=1'}`];
+    return [free('mp', MOUNT_POINTS), `${source},mp=${folder}${backup === false ? '' : ',backup=1'}`];
   }
   // The guest already has a driver for the kind of disk it uses now.
   const first = readEditable(type, config).disks[0]?.id.replace(/\d+$/, '') as keyof typeof BUS_SLOTS | undefined;
   const bus = first ?? 'scsi';
   const thread = bus === 'scsi' && text(config, 'scsihw') === 'virtio-scsi-single' ? ',iothread=1' : '';
-  return [free(bus, BUS_SLOTS[bus]), line + thread];
+  return [free(bus, BUS_SLOTS[bus]), source + thread];
+}
+
+/** Finds a disk that the user chose, and makes sure that it is still the same one. */
+function sameDisk<T extends { id: string; volume: string }>(disks: T[], id: string, volume: unknown): T {
+  const disk = disks.find((item) => item.id === id);
+  if (!disk || disk.volume !== volume) {
+    throw new Error('That disk is no longer there, so nothing was changed. Close this window and open it again.');
+  }
+  return disk;
 }
 
 /**
@@ -287,9 +322,27 @@ export function buildChange(
     );
   }
 
-  if (change.newDisk) {
-    const [slot, line] = placeDisk(type, config, change.newDisk, taken);
+  // Each disk that finds a place takes it from the next one.
+  const place = (source: string, folder: DiskFolder) => {
+    const [slot, line] = placeDisk(type, { ...config, ...form }, source, folder, taken);
     form[slot] = line;
+  };
+  if (change.newDisk) {
+    const { storage, size, ...folder } = change.newDisk;
+    if (!STORAGE.test(String(storage))) throw new Error('Choose a storage for the new disk.');
+    place(`${storage}:${wholeNumber(size, 1, MAX_DISK, 'The size of the new disk in GiB')}`, folder);
+  }
+  for (const [id, { volume, ...folder }] of Object.entries(change.attach ?? {})) {
+    if (change.destroy?.[id] !== undefined) throw new Error('A disk cannot be attached and deleted at once.');
+    place(sameDisk(now.unused, id, volume).volume, folder);
+  }
+  for (const [id, volume] of Object.entries(change.detach ?? {})) {
+    const disk = sameDisk(now.disks, id, volume);
+    if (disk.starts) throw new Error(`The guest starts from "${disk.label}", so it can't be detached here.`);
+    removed.push(id);
+  }
+  for (const [id, volume] of Object.entries(change.destroy ?? {})) {
+    removed.push(sameDisk(now.unused, id, volume).id);
   }
 
   for (const [id, image] of Object.entries(change.drives ?? {})) {

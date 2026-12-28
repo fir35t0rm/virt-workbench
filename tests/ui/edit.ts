@@ -251,7 +251,7 @@ test('adds a disk to a container, or changes its mind', async () => {
   await field('storage').selectOption('local-lvm');
   mock.seen.length = 0;
   await save().click();
-  await dialog().getByText('Enter the folder where the new disk appears').waitFor();
+  await dialog().getByText('Enter the folder where the disk appears').waitFor();
   assert.deepEqual(saves(), []);
   await field('path').fill('/data');
   assert.equal(await field('backup').isChecked(), true);
@@ -259,6 +259,112 @@ test('adds a disk to a container, or changes its mind', async () => {
   await save().click();
   await closed();
   assert.equal(saves()[0]!.get('mp0'), 'local-lvm:8,mp=/data,backup=1');
+});
+
+const act = (label: string) => dialog().getByRole('button', { name: label, exact: true }).click();
+const question = (title: string) => page.getByRole('dialog', { name: title });
+
+test('detaches a disk, attaches it again, then deletes it', async () => {
+  const value = (key: string) => mock.settings.get(104)!.find((item) => item.key === key)?.value;
+  mock.settings.set(104, [
+    { key: 'memory', value: '2048' },
+    { key: 'boot', value: 'order=scsi0' },
+    { key: 'scsi0', value: 'local-lvm:vm-104-disk-0,size=32G' },
+    { key: 'scsi1', value: 'local-lvm:vm-104-disk-1,size=4G' },
+    { key: 'digest', value: 'disks' },
+  ]);
+  mock.seen.length = 0;
+  await openFromSidebar(104);
+  await section('scsi0').click();
+  await dialog().getByText("The VM starts from this disk, so it can't be detached here.").waitFor();
+  assert.equal(await dialog().getByRole('button', { name: 'Detach this disk' }).count(), 0);
+
+  await section('scsi1').click();
+  await act('Detach this disk');
+  await act('Keep it attached');
+  assert.equal(await save().isDisabled(), true);
+  await act('Detach this disk');
+  await save().click();
+  const detach = question('Detach a disk of 104 test-vm-2?');
+  await detach.getByText('The data stays on the storage').waitFor();
+  await running.picture('edit-detach');
+  await detach.getByRole('button', { name: 'Cancel' }).click();
+  assert.deepEqual(saves(), []);
+  await save().click();
+  await detach.getByRole('button', { name: 'Detach' }).click();
+  await closed();
+  assert.equal(saves().at(-1)!.get('delete'), 'scsi1');
+  assert.equal(value('unused0'), 'local-lvm:vm-104-disk-1');
+
+  await openFromSidebar(104);
+  await section('unused0').click();
+  await act('Attach it again');
+  await save().click();
+  await closed();
+  assert.equal(value('scsi1'), 'local-lvm:vm-104-disk-1,size=4G');
+  assert.equal(value('unused0'), undefined);
+
+  await openFromSidebar(104);
+  await section('scsi1').click();
+  await act('Detach this disk');
+  await save().click();
+  await detach.getByRole('button', { name: 'Detach' }).click();
+  await closed();
+  await openFromSidebar(104);
+  await section('unused0').click();
+  await act('Delete it for good');
+  await save().click();
+  const remove = question('Delete a disk of 104 test-vm-2?');
+  await remove.getByText('"Unused disk 0" (local-lvm:vm-104-disk-1) and everything on it will be deleted for good').waitFor();
+  // Enter must not delete by accident.
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Cancel');
+  await running.picture('edit-delete');
+  assert.deepEqual(mock.deletedVolumes, []);
+  await remove.getByRole('button', { name: 'Delete' }).click();
+  await closed();
+  assert.deepEqual(mock.deletedVolumes, ['local-lvm:vm-104-disk-1']);
+  assert.equal(value('scsi0'), 'local-lvm:vm-104-disk-0,size=32G');
+});
+
+test('does not delete a disk whose number now belongs to another', async () => {
+  const list = mock.settings.get(104)!;
+  list.push({ key: 'unused0', value: 'local-lvm:vm-104-disk-5' });
+  await openFromSidebar(104);
+  await section('unused0').click();
+  await act('Delete it for good');
+  list.find((item) => item.key === 'unused0')!.value = 'local-lvm:vm-104-disk-6';
+  list.find((item) => item.key === 'digest')!.value = 'changed';
+  mock.seen.length = 0;
+  await save().click();
+  await question('Delete a disk of 104 test-vm-2?').getByRole('button', { name: 'Delete' }).click();
+  await dialog().getByText('Someone else changed these settings').waitFor();
+  // The choice is dropped, so saving again does nothing.
+  assert.equal(await save().isDisabled(), true);
+  await dialog().getByText('local-lvm:vm-104-disk-6').waitFor();
+  assert.deepEqual(saves(), []);
+  assert.equal(mock.deletedVolumes.length, 1);
+  await page.keyboard.press('Escape');
+  await closed();
+});
+
+test('a running container keeps a detached disk until it restarts, and protection stops it', async () => {
+  await openFromSidebar(201);
+  await section('mp0').click();
+  await act('Detach this disk');
+  await dialog().getByText('The container keeps it until it next starts').waitFor();
+  await save().click();
+  await question('Detach a disk of 201 dns-02?').getByRole('button', { name: 'Detach' }).click();
+  await closed();
+  await page.getByText('Saved. These change when 201 dns-02 next starts: Mount point 0.').waitFor();
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+
+  mock.settings.get(104)!.push({ key: 'protection', value: 1 });
+  await openFromSidebar(104);
+  await section('unused0').click();
+  await dialog().getByText('Protection is on').waitFor();
+  assert.equal(await dialog().getByRole('button', { name: 'Delete it for good' }).count(), 0);
+  await page.keyboard.press('Escape');
+  await closed();
 });
 
 test('offers only what the account may change', async () => {

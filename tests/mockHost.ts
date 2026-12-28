@@ -65,6 +65,10 @@ export interface MockHost {
   /** What VM screens show, by ID. Others show one flat colour. */
   pictures: Map<number, Picture>;
   seen: { method: string; url: string; body: string }[];
+  /** Sizes of detached disks, by volume. */
+  volumeSizes: Map<string, string>;
+  /** Disks whose data is gone. */
+  deletedVolumes: string[];
   /** ISO images, by storage. */
   images: Record<string, string[]>;
   /** Makes the next save fail with this text. */
@@ -122,19 +126,34 @@ const NEED_RESTART = {
   qemu: ['memory', 'cores', 'sockets', 'agent', 'ostype'],
   lxc: ['nameserver', 'searchdomain'],
 };
+const DISK = /^(ide|sata|scsi|virtio|mp)\d+$/;
+const volumeOf = (item: MockSetting) => String(item.value).split(',')[0]!;
+
+/** Takes a setting out. A disk stays on its storage, and becomes the first free "unused" number. */
+function takeOut(mock: MockHost, list: MockSetting[], key: string): void {
+  const index = list.findIndex((item) => item.key === key);
+  if (index < 0) return;
+  const [item] = list.splice(index, 1);
+  if (/^unused/.test(key)) mock.deletedVolumes.push(volumeOf(item!));
+  if (!DISK.test(key) || String(item!.value).includes('media=cdrom')) return;
+  mock.volumeSizes.set(volumeOf(item!), /size=(\w+)/.exec(String(item!.value))?.[1] ?? '1G');
+  let number = 0;
+  while (list.some((entry) => entry.key === `unused${number}`)) number++;
+  list.push({ key: `unused${number}`, value: volumeOf(item!) });
+}
 /** The privilege for each setting, from Proxmox VE's API2/Qemu.pm and LXC.pm. */
 const SETTING_PRIVILEGES: Record<MockGuest['type'], [RegExp, string][]> = {
   qemu: [
     [/^(memory|balloon)$/, 'VM.Config.Memory'],
     [/^(cores|sockets)$/, 'VM.Config.CPU'],
-    [/^(ide|sata|scsi|virtio)\d+$/, 'VM.Config.Disk'],
+    [/^(ide|sata|scsi|virtio|unused)\d+$/, 'VM.Config.Disk'],
     [/^net\d+$/, 'VM.Config.Network'],
     [/^(name|ostype|onboot|protection|agent|description)$/, 'VM.Config.Options'],
   ],
   lxc: [
     [/^(memory|swap)$/, 'VM.Config.Memory'],
     [/^cores$/, 'VM.Config.CPU'],
-    [/^mp\d+$/, 'VM.Config.Disk'],
+    [/^(mp|unused)\d+$/, 'VM.Config.Disk'],
     [/^(net\d+|hostname|nameserver|searchdomain)$/, 'VM.Config.Network'],
     [/^(onboot|protection|description)$/, 'VM.Config.Options'],
   ],
@@ -150,7 +169,12 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
       : 'detected modified configuration - file changed by other user? Try again.';
   }
   const removed = form.get('delete')?.split(',') ?? [];
-  const waits = (key: string) => guest.status === 'running' && NEED_RESTART[guest.type].includes(key);
+  const waits = (key: string) =>
+    guest.status === 'running' &&
+    (NEED_RESTART[guest.type].includes(key) || (/^mp/.test(key) && removed.includes(key)));
+  const isProtected = list.some((item) => item.key === 'protection' && String(item.value) === '1');
+  const disk = removed.find((key) => DISK.test(key) || /^unused/.test(key));
+  if (disk && isProtected) return `can't remove drive '${disk}' - protection mode enabled`;
   const changes = [...form].filter(([key]) => key !== 'digest' && key !== 'delete');
   for (const key of [...changes.map(([name]) => name), ...removed]) {
     const usual = SETTING_PRIVILEGES[guest.type].find(([pattern]) => pattern.test(key))?.[1];
@@ -167,6 +191,14 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
   digest!.value = `${digest!.value}+`;
   let problem: object | null = null;
   for (const change of changes) {
+    // A volume that is already there goes back in with its size, and is no longer unused.
+    const volume = change[1].split(',')[0]!;
+    const size_ = DISK.test(change[0]) && !change[1].includes('media=cdrom') && mock.volumeSizes.get(volume);
+    if (size_) {
+      change[1] += `,size=${size_}`;
+      const unused = list.findIndex((item) => /^unused/.test(item.key) && item.value === volume);
+      if (unused >= 0) list.splice(unused, 1);
+    }
     // "storage:8" makes a disk of 8 GiB.
     const [, storage, size, options = ''] = /^([^:,]+):(\d+)(,.*)?$/.exec(change[1]) ?? [];
     if (!storage) continue;
@@ -179,10 +211,9 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
     mock.failNextHotplug = '';
   }
   for (const key of removed) {
-    const index = list.findIndex((item) => item.key === key);
-    if (index < 0) continue;
-    if (waits(key)) list[index]!.delete = 1;
-    else list.splice(index, 1);
+    const item = list.find((entry) => entry.key === key);
+    if (item && waits(key)) item.delete = 1;
+    else takeOut(mock, list, key);
   }
   for (const [key, value] of changes) {
     let item = list.find((entry) => entry.key === key);
@@ -216,12 +247,12 @@ function resizeDisk(mock: MockHost, guest: MockGuest, form: URLSearchParams): st
 
 /** A guest takes the changes that waited when it starts. */
 function applyWaiting(mock: MockHost, guest: MockGuest): void {
-  const list = settingsOf(mock, guest).filter((item) => !item.delete);
+  const list = settingsOf(mock, guest);
+  for (const { key } of list.filter((item) => item.delete)) takeOut(mock, list, key);
   for (const item of list) {
     if (item.pending !== undefined) item.value = item.pending;
     delete item.pending;
   }
-  mock.settings.set(guest.vmid, list);
 }
 
 /** A tiny VNC server that shows one still picture. Anything but VNC is echoed back. */
@@ -343,6 +374,8 @@ export async function startMockHost({
     ] as [number, MockSetting[]][]),
     pictures: new Map(),
     seen: [],
+    volumeSizes: new Map(),
+    deletedVolumes: [],
     images: {
       local: ['local:iso/debian-13.2.0-amd64-netinst.iso', 'local:iso/virtio-win.iso'],
       nas: ['nas:iso/ubuntu-24.04.3-live-server-amd64.iso'],

@@ -55,6 +55,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 28 Dec 2026 | The app's icon on the welcome screen | User preference |
 | 28 Dec 2026 | After a save, the app says which changes wait for a restart, and that restarting from inside the VM is not enough | Proxmox VE keeps them until the VM is started again, which is easy to miss |
 | 28 Dec 2026 | A container's new disk is included in backups unless the user turns that off | Proxmox VE leaves extra disks out of a container's backups by default, which is easy to miss |
+| 28 Dec 2026 | Removing a disk takes two steps: detach it, which keeps its data, then delete it. The app does not detach the disk a guest starts from | A detached disk can be attached again. Proxmox VE takes a detached disk out of a VM's start order and does not put it back, so the VM would not start |
 
 ## Not considered in the draft
 
@@ -76,7 +77,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | --- | --- |
 | Sort the lists | Listings |
 | SPICE consoles | Console viewer selection |
-| Move and remove disks, change tags and boot order, and add or remove other devices | F6 to F8 |
+| Move disks to another storage, change tags and boot order, and add or remove other devices | F6 to F8 |
 | Snapshots | F9, F10 |
 | Backups | F11, F12 |
 | Progress and logs of tasks | F13. The app waits for power actions and shows errors, but not the log |

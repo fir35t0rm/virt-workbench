@@ -22,8 +22,8 @@ import { buildChange, buildResizes, ISO_IMAGE, readEditable, type ConfigReply } 
 import { VerifiedAgent } from './tls.ts';
 
 const REQUEST_TIMEOUT_MS = 20_000;
-/** The host makes a container's new disk before it answers. */
-const NEW_DISK_TIMEOUT_MS = 5 * 60 * 1000;
+/** The host makes or deletes a container's disk before it answers. */
+const DISK_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_REPLY_BYTES = 16 * 1024 * 1024;
 /** Tickets last two hours. Renewing hourly leaves room for a failed attempt. */
 const RENEW_INTERVAL_MS = 60 * 60 * 1000;
@@ -282,7 +282,8 @@ export class PveClient {
     if (config.digest !== digest) throw new Error(CHANGED_ELSEWHERE);
     const node = `/nodes/${encodeURIComponent(guest.node)}`;
     const base = `${node}/${guest.type}/${guest.vmid}`;
-    const taken = change.newDisk
+    const places = change.newDisk || Object.keys(change.attach ?? {}).length > 0;
+    const taken = places
       ? (await this.#request<PendingItem[]>('GET', `${base}/pending`)).map(({ key }) => key)
       : [];
     // Checks everything before anything is sent.
@@ -301,9 +302,10 @@ export class PveClient {
       }
       form = buildChange(guest.type, config, change, taken);
       if (Object.keys(form).length === 0) return [];
-      // A virtual machine's new disk is made as a task. Containers have no such request.
-      const method = change.newDisk && guest.type === 'qemu' ? 'POST' : 'PUT';
-      const timeout = change.newDisk ? NEW_DISK_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+      // Work on a virtual machine's disks is done as a task. Containers have no such request.
+      const slow = places || change.detach || change.destroy;
+      const method = slow && guest.type === 'qemu' ? 'POST' : 'PUT';
+      const timeout = slow ? DISK_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
       await finish(
         await this.#request(method, `${base}/config`, { ...form, digest: String(config.digest) }, timeout),
       );

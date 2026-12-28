@@ -34,8 +34,10 @@ test('reads what the window can change, and no cloud-init drives or secrets', ()
     { id: 'net1', label: 'Network adapter 1', bridge: 'vmbr1', vlan: null, connected: false },
   ]);
   assert.deepEqual([settings.memory, settings.leastMemory, settings.guestAgent], [4096, 2048, true]);
-  assert.deepEqual(settings.disks, [{ id: 'scsi0', label: 'Hard disk (SCSI 0)', storage: 'local-lvm', size: 32 }]);
-  assert.doesNotMatch(JSON.stringify(settings), /\*{10}|cloudinit|disk-0/);
+  assert.deepEqual(settings.disks, [
+    { id: 'scsi0', label: 'Hard disk (SCSI 0)', storage: 'local-lvm', volume: 'local-lvm:vm-101-disk-0', size: 32, starts: true },
+  ]);
+  assert.doesNotMatch(JSON.stringify(settings), /\*{10}|cloudinit/);
   assert.equal(readEditable('qemu', { digest: 'x', memory: 'current=8192' }).memory, 8192);
   assert.throws(() => readEditable('qemu', { memory: 512 }), /which version/);
 });
@@ -123,7 +125,7 @@ test('reads a container, and nothing it should not', () => {
     { ipv4: '192.0.2.20/24', gateway4: '192.0.2.1', ipv6: '', gateway6: '' },
     { ipv4: 'dhcp', gateway4: '', ipv6: 'auto', gateway6: '' },
   ]);
-  assert.doesNotMatch(JSON.stringify(settings), /secret|disk-0/);
+  assert.doesNotMatch(JSON.stringify(settings), /secret/);
 });
 
 test('changes a container, and removes what is emptied', () => {
@@ -208,6 +210,77 @@ test('puts a new disk in the first free place, on the bus the VM uses', () => {
   assert.throws(() => build({ newDisk: { storage: '', size: 8 } }), /Choose a storage/);
   assert.throws(() => build({ newDisk: { storage: 'nas:1,x', size: 8 } }), /Choose a storage/);
   assert.throws(() => build({ newDisk: { storage: 'nas', size: 0 } }), /whole number/);
+});
+
+const DISKS: ConfigReply = {
+  digest: 'x',
+  boot: 'order=scsi0;ide2;net0',
+  scsihw: 'virtio-scsi-single',
+  scsi0: 'local-lvm:vm-101-disk-0,size=32G',
+  scsi1: 'local-lvm:vm-101-disk-1,size=8G',
+  unused0: 'local-lvm:vm-101-disk-2',
+  unused1: 'nas:101/vm-101-disk-3.qcow2',
+  // Attached again already, but still in this list until a restart.
+  unused2: 'local-lvm:vm-101-disk-1',
+};
+
+test('knows which disks a guest starts from, and which are unused', () => {
+  const starts = (config: ConfigReply) =>
+    readEditable('qemu', { ...DISKS, ...config }).disks.filter((disk) => disk.starts).map((disk) => disk.id);
+  assert.deepEqual(starts({}), ['scsi0']);
+  assert.deepEqual(starts({ boot: 'order=net0;scsi1' }), ['scsi1']);
+  assert.deepEqual(starts({ boot: 'cdn', bootdisk: 'scsi1' }), ['scsi1']);
+  assert.deepEqual(starts({ boot: undefined }), ['scsi0']);
+  assert.deepEqual(readEditable('qemu', DISKS).unused.map(({ id, volume }) => [id, volume]), [
+    ['unused0', 'local-lvm:vm-101-disk-2'],
+    ['unused1', 'nas:101/vm-101-disk-3.qcow2'],
+  ]);
+});
+
+test('detaches, attaches and deletes only the disk that was meant', () => {
+  const of = (change: SettingsChange, config = DISKS) => buildChange('qemu', config, change);
+  const [second, spare] = ['local-lvm:vm-101-disk-1', 'local-lvm:vm-101-disk-2'];
+  assert.deepEqual(of({ detach: { scsi1: second } }), { delete: 'scsi1' });
+  assert.deepEqual(of({ destroy: { unused0: spare } }), { delete: 'unused0' });
+  assert.deepEqual(of({ attach: { unused0: { volume: spare } } }), { scsi2: `${spare},iothread=1` });
+  assert.deepEqual(
+    of({ newDisk: { storage: 'nas', size: 1 }, attach: { unused0: { volume: spare } }, detach: { scsi1: second }, destroy: { unused1: 'nas:101/vm-101-disk-3.qcow2' } }),
+    { scsi2: 'nas:1,iothread=1', scsi3: `${spare},iothread=1`, delete: 'scsi1,unused1' },
+  );
+  // A size for a disk that goes is not sent.
+  assert.deepEqual(buildResizes('qemu', DISKS, { disks: { scsi1: 20 }, detach: { scsi1: second } }), []);
+
+  const refused: [SettingsChange, RegExp][] = [
+    // The number now belongs to another disk.
+    [{ destroy: { unused0: 'local-lvm:vm-101-disk-9' } }, /no longer there/],
+    [{ detach: { scsi1: spare } }, /no longer there/],
+    [{ attach: { unused0: { volume: second } } }, /no longer there/],
+    // Only unused disks can be deleted.
+    [{ destroy: { scsi1: second } }, /no longer there/],
+    [{ destroy: { unused2: second } }, /no longer there/],
+    [{ destroy: { memory: '' } }, /no longer there/],
+    [{ detach: { net0: '' } }, /no longer there/],
+    [{ detach: { scsi0: 'local-lvm:vm-101-disk-0' } }, /starts from/],
+    [{ attach: { unused0: { volume: spare } }, destroy: { unused0: spare } }, /at once/],
+  ];
+  for (const [change, reason] of refused) assert.throws(() => of(change), reason, JSON.stringify(change));
+  assert.throws(
+    () => buildContainer({ detach: { rootfs: 'local-lvm:vm-201-disk-0' } }),
+    /starts from/,
+  );
+});
+
+test('attaches a disk to a container at a folder', () => {
+  const config = { ...CONTAINER, unused0: 'nas:201/vm-201-disk-1.raw' };
+  const attach = (path: string) =>
+    buildContainer({ attach: { unused0: { volume: 'nas:201/vm-201-disk-1.raw', path, backup: true } } }, config);
+  assert.deepEqual(attach('/data'), { mp0: 'nas:201/vm-201-disk-1.raw,mp=/data,backup=1' });
+  assert.throws(() => attach(''), /Enter the folder/);
+  // Two disks cannot share one folder.
+  assert.throws(
+    () => buildContainer({ newDisk: { storage: 'nas', size: 1, path: '/data' }, attach: { unused0: { volume: 'nas:201/vm-201-disk-1.raw', path: '/data' } } }, config),
+    /already appears/,
+  );
 });
 
 test('adds a disk to a container at a folder, with backups on', () => {

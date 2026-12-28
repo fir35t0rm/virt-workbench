@@ -735,6 +735,12 @@ dialog.settings {
   font-size: 12px;
 }
 
+.settings .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .settings textarea {
   resize: vertical;
   font-family: ui-monospace, Consolas, monospace;
