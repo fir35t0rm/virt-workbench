@@ -27,7 +27,8 @@
     "screenshots": "npm run build && node tests/screenshots.ts",
     "test:live": "npm run build && node tests/live/console.ts",
     "test:live:edit": "npm run build && node tests/live/edit.ts",
-    "test:live:power": "npm run build && node tests/live/power.ts"
+    "test:live:power": "npm run build && node tests/live/power.ts",
+    "test:live:snapshots": "npm run build && node tests/live/snapshots.ts"
   },
   "dependencies": {
     "@novnc/novnc": "1.7.0",
