@@ -1,4 +1,5 @@
 /** Types shared by the main process, the preload bridge and the screens. */
+import type { EditableSettings, EditChoices, EditPart, SettingsChange } from './edit.ts';
 import type { Preferences } from './preferences.ts';
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -78,6 +79,44 @@ export interface Guest {
   tags: string[];
   canConsole: boolean;
   canPower: boolean;
+  /** The parts of its settings that the account may change. */
+  canEdit: EditPart[];
+}
+
+export type DeviceKind =
+  | 'memory'
+  | 'processor'
+  | 'disk'
+  | 'cd'
+  | 'network'
+  | 'display'
+  | 'usb'
+  | 'pci'
+  | 'serial'
+  | 'sound'
+  | 'chip'
+  | 'unused';
+
+/** One setting of a guest, in words. */
+export interface Setting {
+  id: string;
+  kind: DeviceKind;
+  label: string;
+  value: string;
+  /** What it becomes when the guest next restarts. Missing if nothing is waiting. */
+  pending?: string;
+}
+
+export interface GuestSettings {
+  devices: Setting[];
+  options: Setting[];
+  /**
+   * Markdown, which can hold HTML. Anyone who may edit the guest can write it, so Notes.tsx decides
+   * what is shown. People keep passwords in here, so it is never saved or logged.
+   */
+  notes: string;
+  /** In milliseconds, or null if the host does not know. */
+  created: number | null;
 }
 
 export type PowerAction = 'start' | 'shutdown' | 'stop' | 'reboot';
@@ -110,6 +149,8 @@ export interface AppApi {
   about(): Promise<AboutInfo>;
   /** Opens one of a few fixed addresses in the user's browser, or the licence notices. */
   openLink(link: Link): Promise<void>;
+  /** Opens a web link from a guest's notes in the user's browser, after asking. */
+  openNoteLink(address: string): Promise<void>;
   quit(): Promise<void>;
   preferences(): Promise<Preferences>;
   setPreferences(preferences: Preferences): Promise<void>;
@@ -122,6 +163,10 @@ export interface AppApi {
   onShortcut(listener: (shortcut: Shortcut) => void): () => void;
   /** Addresses used before, the latest first. */
   knownHosts(): Promise<string[]>;
+  /** Servers the user chose to have remembered, connected or not. */
+  savedServers(): Promise<SessionInfo[]>;
+  /** Disconnects from a server, and deletes everything the app has saved about it. */
+  forgetServer(server: string): Promise<void>;
   checkHost(address: string): Promise<Result<HostCheck>>;
   trustHost(fingerprint: string): Promise<Result<HostCheck>>;
   signIn(request: SignInRequest): Promise<Result<SignInStep>>;
@@ -133,6 +178,21 @@ export interface AppApi {
   listGuests(server: string): Promise<Result<Guest[]>>;
   /** Resolves when the host has finished the task, or with the reason it failed. */
   power(server: string, vmid: number, action: PowerAction): Promise<Result<void>>;
+  guestSettings(server: string, vmid: number): Promise<Result<GuestSettings>>;
+  /** For the settings window. */
+  editableSettings(server: string, vmid: number): Promise<Result<EditableSettings>>;
+  /** Can be slow, because the host looks through its storages. */
+  editChoices(server: string, vmid: number): Promise<Result<EditChoices>>;
+  /**
+   * Saves changes made to the settings with this digest. Resolves with the names of saved settings
+   * that wait for a restart.
+   */
+  changeSettings(
+    server: string,
+    vmid: number,
+    digest: string,
+    change: SettingsChange,
+  ): Promise<Result<string[]>>;
   openConsole(server: string, vmid: number): Promise<Result<ConsoleGrant>>;
   connectConsole(id: string): void;
   sendConsole(id: string, data: Uint8Array): void;

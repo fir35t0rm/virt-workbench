@@ -18,6 +18,8 @@ export interface RunningApp {
   pressCtrlAlt(keyCode: 'Enter' | 'Insert'): Promise<void>;
   /** Stands in for opening files on this PC, and gives the paths that were asked for. */
   catchOpenedFiles(): Promise<() => Promise<string[]>>;
+  /** Stands in for the question about a link and for the browser. Gives what was asked and opened. */
+  catchLinks(answer: 'Open' | 'Cancel'): Promise<() => Promise<{ asked: string[]; opened: string[] }>>;
   minimize(): Promise<void>;
   isMinimized(): Promise<boolean>;
   /** Starts the app again with the same settings folder, and gives its exit code. */
@@ -39,10 +41,14 @@ export async function signIn(page: Page, mock: MockHost): Promise<void> {
   await page.click('button[type=submit]');
 }
 
-/** `settings` is what the app finds saved from an earlier run. */
+/**
+ * `settings` is what the app finds saved from an earlier run. `folder` is this project's folder, for
+ * a test that needs it spelled in another way.
+ */
 export async function startApp(
   prepare?: (mock: MockHost) => void,
   settings?: object,
+  folder?: string,
 ): Promise<RunningApp> {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'client-ui-'));
   fs.mkdirSync('test-results', { recursive: true });
@@ -52,6 +58,7 @@ export async function startApp(
   const app = await _electron.launch({
     executablePath: electronPath as unknown as string,
     args: ['.', `--user-data-dir=${profile}`],
+    ...(folder && { cwd: folder }),
     timeout: 20_000,
     // Otherwise Playwright shows every page in light colours.
     colorScheme: null,
@@ -96,6 +103,18 @@ export async function startApp(
       });
       return () => files.jsonValue();
     };
+    const catchLinks = async (answer: 'Open' | 'Cancel') => {
+      const links = await app.evaluateHandle(({ dialog, shell }, choice) => {
+        const seen = { asked: [] as string[], opened: [] as string[] };
+        dialog.showMessageBox = (async (_window: unknown, { detail, buttons }: Electron.MessageBoxOptions) => {
+          seen.asked.push(detail!.split('\n')[0]!);
+          return { response: buttons!.indexOf(choice), checkboxChecked: false };
+        }) as typeof dialog.showMessageBox;
+        shell.openExternal = async (address) => void seen.opened.push(address);
+        return seen;
+      }, answer);
+      return () => links.jsonValue();
+    };
     const minimize = () =>
       app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.minimize());
     const isMinimized = () =>
@@ -133,6 +152,7 @@ export async function startApp(
       isFullScreen,
       pressCtrlAlt,
       catchOpenedFiles,
+      catchLinks,
       minimize,
       isMinimized,
       openSecondCopy,

@@ -31,6 +31,7 @@ These parts were made by others and keep their own licences:
 - noVNC (MPL-2.0)
 - xterm.js (MIT)
 - xterm.js fit addon (MIT)
+- Marked (MIT)
 - React (MIT)
 - React DOM (MIT)
 - React Scheduler (MIT)

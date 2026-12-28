@@ -55,6 +55,7 @@ const COMPONENTS: Record<string, Component> = {
     source: 'https://github.com/xtermjs/xterm.js',
     files: ['LICENSE'],
   },
+  marked: { name: 'Marked', licence: 'MIT', source: 'https://github.com/markedjs/marked', files: ['LICENSE'] },
   react: { name: 'React', licence: 'MIT', source: 'https://github.com/react/react', files: ['LICENSE'] },
   'react-dom': { name: 'React DOM', licence: 'MIT', source: 'https://github.com/react/react', files: ['LICENSE'] },
   scheduler: { name: 'React Scheduler', licence: 'MIT', source: 'https://github.com/react/react', files: ['LICENSE'] },

@@ -15,6 +15,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import type WebSocket from 'ws';
+import type { SettingsChange } from '../shared/edit.ts';
 import type {
   CodeKind,
   ConsoleEvent,
@@ -45,7 +46,9 @@ import {
 import { probeCertificate } from './tls.ts';
 
 const pageFile = path.join(app.getAppPath(), 'dist', 'renderer', 'index.html');
-const pageUrl = pathToFileURL(pageFile).href;
+// Chromium always writes a Windows drive letter as a capital. Windows itself does not, so without
+// this, starting the app from "c:\" would make isOwnPage refuse the app's own page.
+const pageUrl = pathToFileURL(pageFile.replace(/^[a-z]:/, (drive) => drive.toUpperCase())).href;
 
 /** The addresses are fixed here, so the screens cannot make the app open anything else. */
 const LINKS: Record<Exclude<Link, 'notices'>, string> = {
@@ -273,6 +276,23 @@ function registerHandlers(): void {
       await shell.openExternal(LINKS[link]);
     }
   });
+  // Asks here rather than in the screens, so that nothing in the notes can answer.
+  handle('app:openNoteLink', async (address: string) => {
+    const url = new URL(String(address));
+    const web = url.protocol === 'https:' || url.protocol === 'http:';
+    if (!window || !web || url.username || url.password) return;
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question',
+      title: app.getName(),
+      message: 'Open this link in your web browser?',
+      detail: `${url.href}\n\nIt comes from the notes of a guest. Only open it if you trust it.`,
+      buttons: ['Open', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response === 0) await shell.openExternal(url.href);
+  });
   handle('app:quit', () => window?.close());
   handle('app:preferences', (): Preferences => ({
     idleMinutes: settings.idleMinutes,
@@ -287,6 +307,7 @@ function registerHandlers(): void {
   });
   handle('window:setFullScreen', (on: boolean) => window?.setFullScreen(on === true));
   handle('app:knownHosts', () => settings.knownHosts);
+  handle('app:savedServers', () => settings.savedServers);
 
   handleResult('host:check', async (address: string) => prepareHost(parseHostAddress(String(address))));
 
@@ -325,6 +346,10 @@ function registerHandlers(): void {
   });
 
   handle('session:signOut', (address: string) => disconnect(address));
+  handle('app:forgetServer', (address: string) => {
+    disconnect(address);
+    settings.forget(address);
+  });
 
   handleResult('guests:list', async (address: string) => {
     const server = requireServer(address);
@@ -337,6 +362,29 @@ function registerHandlers(): void {
     const server = requireServer(address);
     await server.client.power(requireGuest(server, vmid), action);
   });
+
+  handleResult('guest:settings', async (address: string, vmid: number) => {
+    const server = requireServer(address);
+    return server.client.settings(requireGuest(server, vmid));
+  });
+
+  handleResult('guest:editable', async (address: string, vmid: number) => {
+    const server = requireServer(address);
+    return server.client.editable(requireGuest(server, vmid));
+  });
+
+  handleResult('guest:editChoices', async (address: string, vmid: number) => {
+    const server = requireServer(address);
+    return server.client.editChoices(requireGuest(server, vmid));
+  });
+
+  handleResult(
+    'guest:change',
+    async (address: string, vmid: number, digest: string, change: SettingsChange) => {
+      const server = requireServer(address);
+      return server.client.change(requireGuest(server, vmid), String(digest), change);
+    },
+  );
 
   handleResult('console:open', async (address: string, vmid: number) => {
     const server = requireServer(address);

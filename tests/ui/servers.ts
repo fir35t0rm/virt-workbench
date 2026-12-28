@@ -141,3 +141,25 @@ test('disconnecting one server closes only its tabs', async () => {
   await eventually(() => assert.deepEqual([live(first), live(second)], [[], [101]]));
   assert.deepEqual(running.problems, []);
 });
+
+test('advises against root@pam, but does not stop it', async () => {
+  await page.getByRole('toolbar').getByRole('button', { name: 'Connect to server' }).click();
+  await page.fill('input[name=host]', address(first));
+  await dialog().getByRole('button', { name: 'Connect' }).click();
+  const advice = dialog().getByRole('status');
+  const enter = async (name: string, realm: string) => {
+    await page.fill('input[name=username]', name);
+    await page.selectOption('select[name=realm]', realm);
+    return (await advice.textContent()) ?? '';
+  };
+  assert.equal(await enter('root', 'pve'), '');
+  assert.equal(await enter('jsmith', 'pam'), '');
+  assert.match(await enter('root', 'pam'), /full control.*VM\.Audit, VM\.Console and VM\.PowerMgmt.*VM\.Config/);
+  await running.picture('root-advice');
+
+  await page.fill('input[name=password]', PASSWORD);
+  await dialog().getByRole('button', { name: 'Sign in' }).click();
+  await dialog().waitFor({ state: 'detached' });
+  await guest(first, 101).waitFor();
+  assert.deepEqual(running.problems, []);
+});

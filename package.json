@@ -1,7 +1,7 @@
 {
   "name": "virt-workbench",
   "productName": "Virt Workbench",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Virt Workbench for Proxmox Virtual Environment",
   "private": true,
   "license": "MIT",
@@ -23,14 +23,17 @@
     "dist": "npm run notices && npm run build && electron-builder --win --publish never",
     "dist:linux": "npm run notices && npm run build && electron-builder --linux --publish never",
     "test": "node --test \"tests/**/*.test.ts\"",
-    "test:ui": "npm run build && node --test tests/ui/power.ts tests/ui/tabs.ts tests/ui/menus.ts tests/ui/servers.ts tests/ui/codes.ts tests/ui/idle.ts tests/ui/terminal.ts tests/ui/theme.ts tests/ui/sidebar.ts tests/ui/single.ts tests/ui/cluster.ts",
+    "test:ui": "npm run build && node --test tests/ui/power.ts tests/ui/tabs.ts tests/ui/menus.ts tests/ui/servers.ts tests/ui/codes.ts tests/ui/idle.ts tests/ui/terminal.ts tests/ui/theme.ts tests/ui/sidebar.ts tests/ui/single.ts tests/ui/cluster.ts tests/ui/details.ts tests/ui/notes.ts tests/ui/saved.ts tests/ui/edit.ts",
     "screenshots": "npm run build && node tests/screenshots.ts",
-    "test:live": "npm run build && node tests/live/console.ts"
+    "test:live": "npm run build && node tests/live/console.ts",
+    "test:live:edit": "npm run build && node tests/live/edit.ts",
+    "test:live:power": "npm run build && node tests/live/power.ts"
   },
   "dependencies": {
     "@novnc/novnc": "1.7.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
+    "marked": "18.4.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "ws": "8.23.4"

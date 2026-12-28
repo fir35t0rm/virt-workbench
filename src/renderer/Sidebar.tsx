@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react';
-import type { Guest } from '../shared/types.ts';
+import type { Guest, SessionInfo } from '../shared/types.ts';
 import type { Session } from './App.tsx';
 import { guestKey, serverName } from './guestActions.ts';
 import { SidebarEdge, useSidebarWidth } from './SidebarEdge.tsx';
@@ -7,6 +7,8 @@ import type { GuestList } from './useGuestLists.ts';
 
 interface Props {
   sessions: Session[];
+  /** Servers that stay listed while they are not connected. */
+  saved: SessionInfo[];
   lists: Record<string, GuestList>;
   activeKey: string | null;
   /** Guests with an action running, and the words that describe it. */
@@ -23,11 +25,15 @@ interface Props {
   /** Why the lists cannot be refreshed, or an empty string. */
   refreshProblem: string;
   onRefresh: () => void;
-  onSignInAgain: (session: Session) => void;
+  onSignIn: (server: SessionInfo) => void;
 }
 
 export function Sidebar(props: Props) {
   const [width, setWidth] = useSidebarWidth();
+  const { sessions, saved } = props;
+  // A saved server keeps its place in the list when it connects or disconnects.
+  const others = sessions.filter(({ address }) => !saved.some((item) => item.address === address));
+  const servers = [...saved, ...others];
   return (
     <>
       <aside aria-label="Guests" style={{ width }}>
@@ -55,14 +61,52 @@ export function Sidebar(props: Props) {
           </button>
         </header>
         <div className="servers">
-          {props.sessions.length === 0 && <p className="muted pad">No servers connected.</p>}
-          {props.sessions.map((session) => (
-            <ServerGroup key={session.address} session={session} {...props} />
-          ))}
+          {servers.length === 0 && <p className="muted pad">No servers connected.</p>}
+          {servers.map((server) => {
+            const session = sessions.find((item) => item.address === server.address);
+            return session ? (
+              <ServerGroup key={server.address} session={session} {...props} />
+            ) : (
+              <SavedServer key={server.address} server={server} {...props} />
+            );
+          })}
         </div>
       </aside>
       <SidebarEdge width={width} onChange={setWidth} />
     </>
+  );
+}
+
+function ServerArrow() {
+  return (
+    <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+      <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+/** A server that is not connected. Opening it asks the user to sign in. */
+function SavedServer({
+  server,
+  onSignIn,
+  onServerMenu,
+}: Pick<Props, 'onSignIn' | 'onServerMenu'> & { server: SessionInfo }) {
+  const { address, user } = server;
+  return (
+    <section className="server" data-server={address} aria-label={serverName(address)}>
+      <button
+        type="button"
+        className="server-name disconnected"
+        aria-expanded={false}
+        title={`Sign in to ${address}`}
+        onClick={() => onSignIn(server)}
+        onContextMenu={(event) => onServerMenu(address, event)}
+      >
+        <ServerArrow />
+        <strong>{serverName(address)}</strong>
+        <span className="muted">disconnected · {user}</span>
+      </button>
+    </section>
   );
 }
 
@@ -89,9 +133,7 @@ function ServerGroup({ session, ...props }: Props & { session: Session }) {
         onClick={() => props.onFold(address)}
         onContextMenu={(event) => props.onServerMenu(address, event)}
       >
-        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-          <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" />
-        </svg>
+        <ServerArrow />
         <strong>{serverName(address)}</strong>
         <span className="muted">{ended ? 'signed out' : user}</span>
       </button>
@@ -99,7 +141,7 @@ function ServerGroup({ session, ...props }: Props & { session: Session }) {
       {ended && (
         <div className="message" role="alert">
           {ended}
-          <button type="button" onClick={() => props.onSignInAgain(session)}>
+          <button type="button" onClick={() => props.onSignIn(session)}>
             Sign in again
           </button>
         </div>

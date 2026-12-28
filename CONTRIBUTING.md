@@ -55,6 +55,10 @@ node tests/packaged.ts
 
 `npm run test:live` signs in to a real server and opens a console. It does not start, stop or change guests. The steps are in [`tests/live/test-servers.example.yaml`](tests/live/test-servers.example.yaml).
 
+`npm run test:live:edit -- <server> <guest>` does change a real guest: its notes, memory, start at boot, and a VM's CD/DVD image or a container's swap. It then puts them back. Use it only on a guest made for testing, with its owner's agreement.
+
+`npm run test:live:power -- <server> <guests>` starts guests that are off, checks their consoles and shuts them down again. It never forces one to stop. This also needs the owner's agreement.
+
 - Use a server that you own or have permission to test on, and an account with only [the privileges the app needs](README.md#permissions).
 - **Never commit `test-servers.yaml`.** It holds real passwords. Keep it outside the project folder. If it is ever pushed, change those passwords straight away.
 
@@ -63,7 +67,7 @@ node tests/packaged.ts
 - **Protect secrets.** Passwords, codes and sign-in tickets must never be written to disk, logged or shown in an error message. The session ticket stays in the main process (`src/main`). A screen only gets the password for the VM console it is opening.
 - **Check the certificate first.** Send nothing to a server until the app has verified its certificate or the user has accepted its fingerprint.
 - **Keep the screens locked down.** Don't loosen the sandbox, context isolation or content security policy. Only add to `src/preload` what a screen really needs.
-- **Treat text from the server as plain text.** Guest names and messages must never be used as HTML.
+- **Treat text from the server as plain text.** Guest names and messages must never be used as HTML. Notes are the one exception, because Proxmox VE lets them hold Markdown and HTML. `src/renderer/Notes.tsx` makes its own elements from a short list, and never puts HTML from the server into the page. Keep it that way.
 - **Leave the concept draft as it is.** It is the original plan. If your change differs from it or adds to it, add a row to [the list of changes](docs/changes-from-draft.md).
 - **Keep changes small.** One fix or feature for each pull request makes it easier to review.
 

@@ -1,7 +1,7 @@
 /**
  * Drives the built app against real hosts, all in one window, and opens their
- * consoles in tabs. View only: it never clicks or types in a console and
- * changes nothing on a host.
+ * consoles in tabs. It also looks at each guest's settings. View only: it never
+ * clicks or types in a console and changes nothing on a host.
  *
  *   npm run test:live                            every server in the file
  *   npm run test:live -- lab                     one server
@@ -14,11 +14,9 @@ import electronPath from 'electron';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { _electron, type Page } from 'playwright';
-import { formatAddress, parseHostAddress } from '../../src/main/address.ts';
+import { _electron, type Locator, type Page } from 'playwright';
+import { connect } from './connect.ts';
 import { pickServer, readServers, TESTING_FOLDER, type TestServer } from './servers.ts';
-
-const CODE_WAIT_MS = 90_000;
 
 /** Names start a server. The numbers after a name replace its guests from the file. */
 function chooseServers(args: string[]): TestServer[] {
@@ -33,67 +31,37 @@ function chooseServers(args: string[]): TestServer[] {
   return chosen.map(({ server, vmids }) => (vmids.length ? { ...server, vmids } : server));
 }
 
-/** Connects and signs in through the screens. Returns the address the app now lists. */
-async function connect(page: Page, server: TestServer): Promise<string> {
-  const add = page.getByRole('toolbar').getByRole('button', { name: 'Connect to server' });
-  await add.click();
-  const alert = page.locator('.card [role=alert]');
-  const signInForm = page.locator('input[name=password]');
-  const fingerprint = page.locator('.card dd.mono').first();
-
-  let address = '';
-  for (const host of server.hosts) {
-    await page.fill('input[name=host]', host);
-    await page.locator('.card button[type=submit]').click();
-    await signInForm.or(fingerprint).or(alert).first().waitFor();
-    if (await alert.isVisible()) {
-      console.log(`  ${host}: ${await alert.textContent()}`);
-      continue;
-    }
-    console.log(`  ${host}: reached`);
-    address = formatAddress(parseHostAddress(host));
-    break;
+/** Lists the settings on screen, and checks that the notes show no code. */
+async function readSettings(page: Page, panel: Locator, label: string): Promise<boolean> {
+  const memory = panel.locator('[data-setting=memory] dd');
+  const alert = panel.locator('.summary [role=alert]');
+  await memory.or(alert).first().waitFor();
+  if (await alert.isVisible()) {
+    console.log(`  ${label}: FAILED. ${await alert.textContent()}`);
+    return false;
   }
-  if (!address) throw new Error('No address of this server could be reached.');
-
-  if (await fingerprint.isVisible()) {
-    const shown = await fingerprint.textContent();
-    if (shown !== server.fingerprint) {
-      throw new Error(
-        `The certificate does not match test-servers.yaml, so nothing was sent. It shows ${shown}`,
-      );
-    }
-    console.log('  Certificate matches the fingerprint in the file.');
-    await page.getByRole('button', { name: 'Accept and remember' }).click();
+  for (const line of await panel.locator('[data-setting]').all()) {
+    console.log(`    ${await line.locator('dt').innerText()}: ${(await line.locator('dd').innerText()).replace('\n', '. ')}`);
   }
+  // People keep passwords in notes, so they are never printed, and are covered in the picture.
+  const notes = panel.locator('.notes');
+  const text = await notes.innerText();
+  const code = /<\/?[a-z][^>]*>/i.test(text);
+  const [headings, links] = [await notes.locator('h3, h4, h5, h6').count(), await notes.locator('.link').count()];
+  console.log(`    Notes: ${text.length} characters, not shown here. Headings: ${headings}, links: ${links}, HTML code on screen: ${code ? 'YES' : 'no'}`);
+  await page.screenshot({ path: path.join(output, `${label}-settings.png`), mask: [notes] });
+  return !code;
+}
 
-  await signInForm.waitFor();
-  const realms = await page
-    .locator('select[name=realm] option')
-    .evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));
-  // Realm IDs are case-sensitive, so use the server's own spelling.
-  const alike = realms.filter((id) => id.toLowerCase() === server.realm.toLowerCase());
-  const realm = alike.includes(server.realm) ? server.realm : alike[0];
-  if (!realm || (alike.length > 1 && realm !== server.realm)) {
-    throw new Error(`There is no realm "${server.realm}". It has: ${realms.join(', ')}.`);
-  }
-  await page.fill('input[name=username]', server.username);
-  await signInForm.fill(server.password);
-  await page.selectOption('select[name=realm]', realm);
-  await page.locator('.card button[type=submit]').click();
-
-  const guests = page.locator(`[data-server="${address}"] [data-vmid]`);
-  const code = page.locator('input[name=code]');
-  await guests.first().or(code).or(alert).first().waitFor();
-  if (await code.isVisible()) {
-    // Typed by a person, so that no code or secret passes through this test.
-    console.log(`  Waiting ${CODE_WAIT_MS / 1000} seconds for you to type the code in the app window.`);
-    await guests.first().or(alert).first().waitFor({ timeout: CODE_WAIT_MS });
-  }
-  // One attempt only: repeated failures can lock a directory account.
-  if (await alert.isVisible()) throw new Error(`Sign-in failed: ${await alert.textContent()}`);
-  console.log(`  Signed in to realm ${realm}. Guests listed: ${await guests.count()}`);
-  return address;
+/** Shows a guest's settings and goes back to its console, which must stay connected. */
+async function lookAtSettings(page: Page, panel: Locator, label: string): Promise<boolean> {
+  await page.getByRole('button', { name: 'Show or hide console view' }).click();
+  const read = await readSettings(page, panel, label);
+  if (!read && (await panel.locator('.summary [role=alert]').isVisible())) return false;
+  const connected = await panel.locator('[data-state=connected]').count();
+  await panel.getByRole('button', { name: 'Show console' }).click();
+  if (connected === 0) console.log(`  ${label}: FAILED. Its console did not stay connected.`);
+  return read && connected > 0;
 }
 
 const servers = chooseServers(process.argv.slice(2));
@@ -139,16 +107,17 @@ try {
       const id = `${address}/${vmid}`;
       const panel = page.locator(`[id="panel-${id}"]`);
       const connected = panel.locator('[data-state=connected]');
-      const reason = panel.locator('.empty p');
+      const reason = panel.locator('.empty p, .blank-screen p');
       await connected.or(reason).first().waitFor();
       if (await connected.isVisible()) {
         console.log(`  ${vmid}: connected in ${Date.now() - started} ms.`);
         opened.push({ label: `${server.name}-${vmid}`, id });
+        if (!(await lookAtSettings(page, panel, `${server.name}-${vmid}`))) failures++;
       } else {
         // No console was tried if the panel has no connection state, such as for a stopped VM.
         const tried = (await panel.locator('[data-state]').count()) > 0;
-        if (tried) failures++;
-        console.log(`  ${vmid}: ${tried ? 'FAILED' : 'skipped'}. ${await reason.textContent()}`);
+        console.log(`  ${vmid}: ${tried ? 'FAILED' : 'no console'}. ${await reason.first().textContent()}`);
+        if (tried || !(await readSettings(page, panel, `${server.name}-${vmid}`))) failures++;
       }
     }
   }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { SessionInfo } from '../shared/types.ts';
 import { ConnectDialog } from './ConnectDialog.tsx';
 import { Workspace } from './Workspace.tsx';
@@ -10,6 +10,8 @@ export interface Session extends SessionInfo {
 
 export function App() {
   const [sessions, setSessions] = useState<Session[]>([]);
+  /** Servers that stay in the sidebar while they are not connected. */
+  const [saved, setSaved] = useState<SessionInfo[]>([]);
   /** The open connect dialog, with the session to renew if there is one. */
   const [connecting, setConnecting] = useState<{ previous?: SessionInfo } | null>(null);
 
@@ -23,6 +25,9 @@ export function App() {
     [],
   );
 
+  const loadSaved = useCallback(() => void window.api.savedServers().then(setSaved), []);
+  useEffect(loadSaved, [loadSaved]);
+
   const [idleWarning, setIdleWarning] = useState(false);
   useEffect(() => window.api.onIdleWarning(setIdleWarning), []);
 
@@ -33,16 +38,26 @@ export function App() {
         : [...all, info],
     );
     setConnecting(null);
+    // The user may have just chosen to have this server remembered, or not any more.
+    loadSaved();
   }
+
+  const drop = (address: string) =>
+    setSessions((all) => all.filter((item) => item.address !== address));
 
   return (
     <>
       <Workspace
         sessions={sessions}
+        saved={saved}
         onConnect={(previous) => setConnecting({ previous })}
         onDisconnect={(address) => {
           void window.api.signOut(address);
-          setSessions((all) => all.filter((item) => item.address !== address));
+          drop(address);
+        }}
+        onForget={(address) => {
+          void window.api.forgetServer(address).then(loadSaved);
+          drop(address);
         }}
       />
       {idleWarning && (

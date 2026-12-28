@@ -26,6 +26,10 @@ The only thing added to the draft after it was finished is the line at the top t
 | 24 Dec 2026 | A session starts with **Connect to server** | The app opens to an empty workspace and never forces a sign-in | VMware Workstation Pro works this way |
 | 24 Dec 2026 | Validate host certificates | The same, but only against the app's own built-in list of authorities, not the computer's. For any other certificate, the user compares the fingerprint | This is how it was built. Using the computer's list as well could come later |
 | 24 Dec 2026 | Show the node of each guest in the lists | The sidebar shows it only when a server has guests on more than one node | With one node, it says nothing new |
+| 28 Dec 2026 | Settings open as a dialog window | They show in the guest's own tab, beside its screen. They can only be read for now | VMware Workstation Pro works this way |
+| 28 Dec 2026 | Change options, CPU, memory, network adapters and the CD/DVD image, for VMs and containers | Built for VMs, in a settings window. Containers stay read-only. Tags, boot order, and adding or removing devices are not included yet | Starts with the changes that cannot lose data |
+| 28 Dec 2026 | The first release leaves containers read-only, as decided on 24 Dec | Container settings can be changed too: memory, swap, processors, network with IP addresses, host name, DNS, options and notes | Requested once changing VMs worked. It uses the same window |
+| 28 Dec 2026 | Show guest names and notes as plain text | Names are still plain text. Notes show their Markdown and HTML layout, made from a short list of safe elements. Scripts, forms and pictures from the internet are left out, and links ask before they open | Container scripts leave notes in HTML, which nobody can read as plain text |
 
 ## Added since the draft
 
@@ -45,6 +49,11 @@ The only thing added to the draft after it was finished is the line at the top t
 | 24 Dec 2026 | The portable version keeps its settings in a folder beside it, separate from the installed version | They should move with it, and not be left behind on other computers |
 | 25 Dec 2026 | Six Linux libraries that the build tool adds to the AppImage are left out | The app does not use them, and two are under the GPL, which the draft says needs approval |
 | 25 Dec 2026 | Credits for the program that starts the AppImage. One part of it, libfuse, is under the LGPL | Every AppImage has it. It runs separately, so the app stays under the MIT License |
+| 28 Dec 2026 | A button that shows or hides the console view. While a running guest's settings show, its screen is dimmed and ignores the keyboard, the mouse and Ctrl+Alt+Ins | Same idea as VMware Workstation Pro. The guest cannot be used by accident |
+| 28 Dec 2026 | Advice on the sign-in screen when someone enters `root` in the `pam` realm: use an account with only the privileges needed. It does not stop them signing in | That account has full control of the server, and the app needs only three privileges |
+| 28 Dec 2026 | Servers the user chose to have remembered stay in the sidebar as disconnected, also after a restart. Expanding one opens its sign-in screen. **Remove from sidebar** forgets a server, its accepted certificate included | Going back to a server took too many steps, and a saved server could not be deleted |
+| 28 Dec 2026 | The app's icon on the welcome screen | User preference |
+| 28 Dec 2026 | After a save, the app says which changes wait for a restart, and that restarting from inside the VM is not enough | Proxmox VE keeps them until the VM is started again, which is easy to miss |
 
 ## Not considered in the draft
 
@@ -66,11 +75,10 @@ The only thing added to the draft after it was finished is the line at the top t
 | --- | --- |
 | Sort the lists | Listings |
 | SPICE consoles | Console viewer selection |
-| View and change settings and hardware | F5 to F8 |
+| Change tags, boot order and disks, and add or remove devices | F6 to F8 |
 | Snapshots | F9, F10 |
 | Backups | F11, F12 |
 | Progress and logs of tasks | F13. The app waits for power actions and shows errors, but not the log |
 | Clipboard sharing with VMs | Further security requirements |
 | Independent security review | Further security requirements |
-| Signed installers or checksums | Further security requirements |
 | Export and import of VMs, and OpenID Connect sign-in | Planned for after the first release |

@@ -14,6 +14,11 @@ interface Props {
   guest: Guest | undefined;
   busy: boolean;
   onAction: (guest: Guest, info: PowerActionInfo) => void;
+  /** Whether the active tab shows its console, rather than the guest's settings. */
+  consoleShown: boolean;
+  /** Why the console cannot be shown or hidden, or an empty string. */
+  consoleViewProblem: string;
+  onConsoleView: () => void;
   /** Why full screen is unavailable, or an empty string. */
   fullScreenProblem: string;
   onFullScreen: () => void;
@@ -27,6 +32,9 @@ export function Toolbar({
   guest,
   busy,
   onAction,
+  consoleShown,
+  consoleViewProblem,
+  onConsoleView,
   fullScreenProblem,
   onFullScreen,
   onConnect,
@@ -75,6 +83,27 @@ export function Toolbar({
           </button>
         );
       })}
+      <button
+        type="button"
+        className="icon"
+        aria-label="Show or hide console view"
+        aria-pressed={consoleShown}
+        aria-disabled={Boolean(consoleViewProblem)}
+        title={`Show or hide console view${consoleViewProblem ? `: ${consoleViewProblem}` : ''}`}
+        onClick={() => {
+          if (!consoleViewProblem) onConsoleView();
+        }}
+      >
+        <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+          <path
+            d="M2.5 3.5h15v13h-15zM8 3.5v13M4.8 7h.9M4.8 10h.9M4.8 13h.9"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+        </svg>
+      </button>
       <button
         type="button"
         className="icon"

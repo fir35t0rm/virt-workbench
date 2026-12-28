@@ -1,8 +1,24 @@
 import https from 'node:https';
 import WebSocket from 'ws';
-import type { CodeKind, Guest, PowerAction, Realm, SecondFactors } from '../shared/types.ts';
+import {
+  EDIT_PRIVILEGES,
+  type EditableSettings,
+  type EditChoices,
+  type EditPart,
+  type SettingsChange,
+} from '../shared/edit.ts';
+import type {
+  CodeKind,
+  Guest,
+  GuestSettings,
+  PowerAction,
+  Realm,
+  SecondFactors,
+} from '../shared/types.ts';
 import { formatAddress, type HostTarget } from './address.ts';
+import { describeSettings, labelSetting, type PendingItem } from './guestSettings.ts';
 import { hasPrivilege, type PermissionMap } from './permissions.ts';
+import { buildChange, ISO_IMAGE, readEditable, type ConfigReply } from './settingsChange.ts';
 import { VerifiedAgent } from './tls.ts';
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -15,6 +31,8 @@ const POWER_POLL_MS = 500;
 const REBOOT_TIMEOUT_MS = 2 * 60 * 1000;
 const TASK_TIMEOUT_MS = 10 * 60 * 1000;
 const LIST_LAG_MS = 20_000;
+const CHANGED_ELSEWHERE =
+  'Someone else changed these settings while this window was open, so nothing was saved. Check them, then save again.';
 
 export class PveError extends Error {
   readonly status: number;
@@ -199,11 +217,85 @@ export class PveClient {
         tags: item.tags ? item.tags.split(/[;, ]+/).filter(Boolean) : [],
         canConsole: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Console'),
         canPower: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.PowerMgmt'),
+        // Containers have no CD/DVD drive.
+        canEdit: (Object.keys(EDIT_PRIVILEGES) as EditPart[]).filter(
+          (part) =>
+            !(part === 'cd' && item.type === 'lxc') &&
+            hasPrivilege(permissions, `/vms/${item.vmid}`, EDIT_PRIVILEGES[part]),
+        ),
       }))
       .sort((a, b) => a.vmid - b.vmid);
     return Promise.all(
       guests.map(async (guest) => ({ ...guest, status: await this.#freshStatus(guest) })),
     );
+  }
+
+  /** Reads a guest's settings, and any changes that wait for a restart. */
+  async settings(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<GuestSettings> {
+    const path = `/nodes/${encodeURIComponent(guest.node)}/${guest.type}/${guest.vmid}/pending`;
+    return describeSettings(guest.type, await this.#request<PendingItem[]>('GET', path));
+  }
+
+  /** A guest's settings for the settings window. */
+  async editable(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<EditableSettings> {
+    return readEditable(guest.type, await this.#config(guest));
+  }
+
+  /** The bridges and ISO images the account may use. What it may not see is left out. */
+  async editChoices(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<EditChoices> {
+    const node = `/nodes/${encodeURIComponent(guest.node)}`;
+    // One storage that does not answer must not hide the others.
+    const list = <T>(path: string) => this.#request<T[]>('GET', node + path).catch((): T[] => []);
+    const [networks, storages] = await Promise.all([
+      list<{ iface: string }>('/network?type=any_bridge'),
+      list<{ storage: string }>('/storage?content=iso&enabled=1'),
+    ]);
+    const files = await Promise.all(
+      storages.map(({ storage }) =>
+        list<{ volid: string }>(`/storage/${encodeURIComponent(storage)}/content?content=iso`),
+      ),
+    );
+    return {
+      bridges: networks.map(({ iface }) => iface).sort(),
+      images: files.flat().map(({ volid }) => volid).filter((volid) => ISO_IMAGE.test(volid)).sort(),
+    };
+  }
+
+  /** Changes settings, unless they have changed since `digest`. Gives those that need a restart. */
+  async change(
+    guest: Pick<Guest, 'node' | 'type' | 'vmid'>,
+    digest: string,
+    change: SettingsChange,
+  ): Promise<string[]> {
+    const config = await this.#config(guest);
+    if (config.digest !== digest) throw new Error(CHANGED_ELSEWHERE);
+    const form = buildChange(guest.type, config, change);
+    if (Object.keys(form).length === 0) return [];
+    const base = `/nodes/${encodeURIComponent(guest.node)}/${guest.type}/${guest.vmid}`;
+    try {
+      // The host compares the digest too, in case of a change since the check above.
+      await this.#request('PUT', `${base}/config`, { ...form, digest });
+    } catch (error) {
+      // The words differ between virtual machines and containers.
+      if (error instanceof Error && /checksum mismatch|detected modified configuration/.test(error.message)) {
+        throw new Error(CHANGED_ELSEWHERE);
+      }
+      throw error;
+    }
+    const items = await this.#request<PendingItem[]>('GET', `${base}/pending`).catch(() => []);
+    const removed = form.delete?.split(',') ?? [];
+    const waiting = items.filter(
+      ({ key, value, pending, delete: goes }) =>
+        (key in form && pending !== undefined && String(pending) !== String(value)) ||
+        (removed.includes(key) && goes),
+    );
+    return [
+      ...new Set(waiting.map(({ key, value, pending }) => labelSetting(guest.type, key, String(pending ?? value)))),
+    ];
+  }
+
+  #config(guest: Pick<Guest, 'node' | 'type' | 'vmid'>): Promise<ConfigReply> {
+    return this.#request('GET', `/nodes/${encodeURIComponent(guest.node)}/${guest.type}/${guest.vmid}/config`);
   }
 
   /** Runs a power action and waits for the host to finish it. */
@@ -340,7 +432,7 @@ export class PveClient {
     }
   }
 
-  #request<T>(method: 'GET' | 'POST', path: string, form?: Record<string, string>): Promise<T> {
+  #request<T>(method: 'GET' | 'POST' | 'PUT', path: string, form?: Record<string, string>): Promise<T> {
     const body = form ? new URLSearchParams(form).toString() : undefined;
     const hadTicket = this.#ticket;
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -372,16 +464,17 @@ export class PveClient {
           response.on('error', reject);
           response.on('end', () => {
             const status = response.statusCode ?? 0;
+            const text = Buffer.concat(chunks).toString('utf8');
             if (status < 200 || status >= 300) {
               if (status === 401 && hadTicket && this.#ticket === hadTicket) {
                 const ended = this.onSessionEnded;
                 this.signOut();
                 ended?.('Your session has ended. Sign in again.');
               }
-              return reject(new PveError(status, describeFailure(status, response.statusMessage)));
+              return reject(new PveError(status, describeFailure(status, response.statusMessage, text)));
             }
             try {
-              const reply = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { data: T };
+              const reply = JSON.parse(text) as { data: T };
               resolve(reply.data);
             } catch {
               reject(new Error('The host sent a reply the app could not read.'));
@@ -413,9 +506,19 @@ export function readFactors(ticket: string): SecondFactors {
   }
 }
 
-/** Proxmox VE puts the cause, including any missing privilege, in the status line. */
-function describeFailure(status: number, statusMessage: string | undefined): string {
-  const detail = statusMessage?.trim() || `error ${status}`;
+/**
+ * Proxmox VE puts the cause, including any missing privilege, in the status line. If it refuses
+ * particular values, the status line only says so, and the reply lists them.
+ */
+function describeFailure(status: number, statusMessage: string | undefined, body: string): string {
+  let detail = statusMessage?.trim() || `error ${status}`;
+  try {
+    const { errors } = JSON.parse(body) as { errors?: Record<string, string> };
+    const reasons = Object.entries(errors ?? {}).map(([key, reason]) => `${key}: ${String(reason).trim()}`);
+    if (reasons.length > 0) detail = `${detail} ${reasons.join('. ')}`;
+  } catch {
+    // Not every failure has a reply to read.
+  }
   return status === 403
     ? `You do not have permission to do this. The host said: ${detail}`
     : `The host refused the request: ${detail}`;

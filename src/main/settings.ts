@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { SessionInfo } from '../shared/types.ts';
 import { DEFAULT_IDLE_MINUTES, DEFAULT_THEME, THEMES, type Theme } from '../shared/preferences.ts';
 
 export interface HostSettings {
@@ -47,6 +48,20 @@ export class Settings {
   get knownHosts(): string[] {
     const { lastHost, hosts } = this.#data;
     return [...new Set([lastHost, ...Object.keys(hosts)])].filter(Boolean);
+  }
+
+  /** Servers that stay in the sidebar, because the user chose to have them remembered. */
+  get savedServers(): SessionInfo[] {
+    return Object.entries(this.#data.hosts).flatMap(([address, host]) =>
+      host?.username && host.realm ? [{ address, user: `${host.username}@${host.realm}` }] : [],
+    );
+  }
+
+  /** Removes everything about a server, its accepted certificate included. */
+  forget(address: string): void {
+    delete this.#data.hosts[address];
+    if (this.#data.lastHost === address) this.#data.lastHost = '';
+    this.#save();
   }
 
   host(address: string): HostSettings {

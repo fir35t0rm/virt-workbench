@@ -41,6 +41,12 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
       credit: 'Meta Platforms, Inc. and affiliates',
     },
     {
+      name: 'Marked',
+      version: dependencies.marked,
+      licence: 'MIT',
+      credit: 'MarkedJS, Christopher Jeffrey; Markdown by John Gruber',
+    },
+    {
       name: 'ws',
       version: dependencies.ws,
       licence: 'MIT',

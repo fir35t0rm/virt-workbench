@@ -20,3 +20,19 @@ test('a second copy closes itself and brings the first one back', async () => {
   assert.equal(await running.page.locator('[data-vmid="101"]').isVisible(), true);
   assert.deepEqual(running.problems, []);
 });
+
+const windowsOnly = process.platform !== 'win32' && 'Only Windows has drive letters.';
+for (const letter of ['small', 'capital']) {
+  test(`works from a folder with a ${letter} drive letter`, { skip: windowsOnly }, async () => {
+    const folder = process.cwd().replace(/^./, (drive) =>
+      letter === 'small' ? drive.toLowerCase() : drive.toUpperCase(),
+    );
+    // Starting includes signing in, which fails if the app refuses its own page.
+    const other = await startApp(undefined, undefined, folder);
+    try {
+      assert.deepEqual(other.problems, []);
+    } finally {
+      await other.stop();
+    }
+  });
+}

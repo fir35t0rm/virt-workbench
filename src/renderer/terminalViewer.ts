@@ -5,7 +5,12 @@ import { ConsoleChannel } from './consoleChannel.ts';
 import type { Viewer, ViewerEvents } from './viewer.ts';
 
 /** Shows a container's text console with xterm.js. */
-export function openTerminal(container: HTMLElement, id: string, events: ViewerEvents): Viewer {
+export function openTerminal(
+  container: HTMLElement,
+  id: string,
+  preview: boolean,
+  events: ViewerEvents,
+): Viewer {
   const channel = new ConsoleChannel(id);
   const terminal = new Terminal({
     cursorBlink: true,
@@ -34,7 +39,37 @@ export function openTerminal(container: HTMLElement, id: string, events: ViewerE
     return false;
   });
 
-  const observer = new ResizeObserver(() => fit.fit());
+  // A preview shrinks the picture of the terminal. Fitting it instead would change the number of
+  // columns, and so rearrange what programs in the container have drawn.
+  let small = false;
+  const resize = () => {
+    const element = terminal.element;
+    if (!element) return;
+    if (small) {
+      const { offsetWidth, offsetHeight } = element;
+      const factor = Math.min(1, container.clientWidth / offsetWidth, container.clientHeight / offsetHeight);
+      element.style.transform = `scale(${factor})`;
+    } else {
+      fit.fit();
+    }
+  };
+  const show = (on: boolean) => {
+    if (on === small) return;
+    small = on;
+    terminal.options.disableStdin = on;
+    const { element } = terminal;
+    // The size it was drawn at, which the smaller tab must not change.
+    const drawn = element?.querySelector<HTMLElement>('.xterm-screen');
+    if (element) {
+      const edges = 2 * parseFloat(getComputedStyle(element).paddingLeft);
+      element.style.width = on && drawn ? `${drawn.offsetWidth + edges}px` : '';
+      element.style.height = on && drawn ? `${drawn.offsetHeight + edges}px` : '';
+      element.style.transform = '';
+    }
+    resize();
+  };
+
+  const observer = new ResizeObserver(resize);
   observer.observe(container);
 
   let open = true;
@@ -44,9 +79,10 @@ export function openTerminal(container: HTMLElement, id: string, events: ViewerE
     terminal.dispose();
   };
   channel.onopen = () => {
-    fit.fit();
+    if (!small) fit.fit();
     // The container starts at 80 by 24 whatever the size here, so always say.
     window.api.resizeConsole(id, terminal.cols, terminal.rows);
+    show(preview);
     events.onConnect();
   };
   channel.onmessage = ({ data }) => terminal.write(new Uint8Array(data));
@@ -65,5 +101,6 @@ export function openTerminal(container: HTMLElement, id: string, events: ViewerE
       channel.close();
     },
     setScale: () => {},
+    setPreview: show,
   };
 }

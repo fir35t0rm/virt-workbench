@@ -15,7 +15,7 @@ publish: null
 files:
   - dist/**
   - package.json
-  - "!node_modules/{react,react-dom,scheduler,@novnc,@xterm}/**"
+  - "!node_modules/{marked,react,react-dom,scheduler,@novnc,@xterm}/**"
 
 # Licences, in the program's folder beside the ones Electron adds.
 extraFiles:

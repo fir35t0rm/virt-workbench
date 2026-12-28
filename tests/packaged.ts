@@ -23,7 +23,7 @@ const work = fs.mkdtempSync(path.join(os.tmpdir(), 'packaged test-'));
 
 // The package lists its files by name at the start, so a plain search finds them.
 const contents = fs.readFileSync(path.join(built, 'resources', 'app.asar')).toString('latin1');
-for (const name of ['test-servers', 'tests', 'mockHost', 'node_modules/react']) {
+for (const name of ['test-servers', 'tests', 'mockHost', 'node_modules/react', 'node_modules/marked']) {
   assert.equal(contents.includes(`"${name}`), false, `${name} is in the package.`);
 }
 const haveServers = fs.existsSync(SERVERS_FILE);
@@ -82,8 +82,9 @@ const port = await new Promise<number>((resolve) => {
 });
 const mock = await startMockHost();
 // Started in the way that the Windows portable version starts it, which says where its .exe is.
+// The small drive letter once made the app refuse its own page.
 const program = spawn(
-  path.join(folder, programName),
+  path.join(folder, programName).replace(/^[A-Z]:/, (drive) => drive.toLowerCase()),
   [`--remote-debugging-port=${port}`, `--user-data-dir=${path.join(work, 'profile')}`],
   { stdio: 'ignore', env: { ...process.env, PORTABLE_EXECUTABLE_DIR: work } },
 );

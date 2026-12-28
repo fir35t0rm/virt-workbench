@@ -14,7 +14,7 @@ import { PASSWORD, startMockHost, type MockGuest, type MockHost, type Picture } 
 const OUTPUT = path.resolve('docs/images');
 /** Loopback addresses that stand in for the servers' names. */
 const SERVERS = { 'pve1.example.local': '127.0.0.1', 'pve2.example.local': '127.0.0.2' };
-const ALL = { 'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1 };
+const ALL = { 'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1, 'VM.Config.Memory': 1 };
 const SCREEN = { width: 920, height: 600 };
 
 const DESKTOP = `<!doctype html><meta charset="utf-8"><style>
@@ -146,6 +146,14 @@ try {
   const picture: Picture = { width, height, pixels: Buffer.from(data, 'base64') };
   console.log(`Desktop drawn at ${width}x${height}.`);
   first.pictures.set(110, picture);
+  first.settings.set(110, [
+    { key: 'memory', value: '8192' }, { key: 'cores', value: 4 }, { key: 'vga', value: 'virtio' },
+    { key: 'scsi0', value: 'local-lvm:vm-110-disk-0,size=64G' }, { key: 'ide2', value: 'none,media=cdrom' },
+    { key: 'net0', value: 'virtio=02:00:00:00:01:10,bridge=vmbr0', pending: 'virtio=02:00:00:00:01:10,bridge=vmbr0,tag=20' },
+    { key: 'ostype', value: 'l26' }, { key: 'agent', value: 1 }, { key: 'onboot', value: 1 },
+    { key: 'meta', value: 'creation-qemu=9.2.0,ctime=1764550000' },
+    { key: 'description', value: 'Desktop for testing.\nUpdates are installed on Fridays.' },
+  ]);
 
   const save = async (name: string) => {
     await page.waitForTimeout(400);
@@ -167,6 +175,11 @@ try {
   await page.locator('[data-panel="110"] [data-state=connected]').waitFor();
   await page.waitForTimeout(1000);
   await save('main-window');
+  await page.getByRole('button', { name: 'Show or hide console view' }).click();
+  await page.locator('[data-panel="110"] [data-setting=net0]').waitFor();
+  await page.mouse.move(600, 740);
+  await save('settings');
+  await page.getByRole('button', { name: 'Show console' }).click();
   await row(111).click({ button: 'right' });
   await save('guest-menu');
   await page.keyboard.press('Escape');

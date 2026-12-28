@@ -4,7 +4,7 @@ import { CodeForm } from './CodeForm.tsx';
 
 interface Props {
   onSignedIn: (session: SessionInfo) => void;
-  /** Set when signing in again, to go straight to the password. */
+  /** Set for a server used before, to go straight to the password. */
   previous?: SessionInfo;
   /** Fill in the last address used. Beside servers that are already open, it is a poor guess. */
   suggestLast: boolean;
@@ -107,6 +107,8 @@ function ConnectForm({ onSignedIn, previous, suggestLast, onCancel }: Props) {
     else setError(result.error);
   }
 
+  const isRoot = username.trim() === 'root' && realm === 'pam';
+
   return (
     <>
       <h1>Connect to server</h1>
@@ -206,13 +208,23 @@ function ConnectForm({ onSignedIn, previous, suggestLast, onCancel }: Props) {
               ))}
             </select>
           </label>
+          {/* Always in the page, so that screen readers announce the advice when it appears. */}
+          <div role="status">
+            {isRoot && (
+              <p className="advice">
+                <strong>root@pam has full control of this server.</strong> For everyday work, use an
+                account with only the privileges you need: VM.Audit, VM.Console and VM.PowerMgmt, and
+                the VM.Config ones if you change settings.
+              </p>
+            )}
+          </div>
           <label className="check">
             <input
               type="checkbox"
               checked={remember}
               onChange={(event) => setRemember(event.target.checked)}
             />
-            Remember my user name for this host
+            Remember this server and my user name
           </label>
           <div className="actions">
             <button type="button" onClick={() => setCheck(null)} disabled={busy}>

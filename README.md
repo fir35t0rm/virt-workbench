@@ -4,7 +4,7 @@
 
 Virt Workbench is a desktop app for working with the virtual machines (VMs) and containers on your Proxmox VE servers. It lists them in a sidebar and opens their consoles in tabs, so you don't need a browser window for each one. If you have used VMware Workstation Pro, the layout will feel familiar.
 
-> **Early version (0.1.0).** You can use it for consoles and power control, but it is still being built and has had no independent security review. Try it on a test server first and USE IT AT YOUR OWN RISK.
+> **Early version (0.2.0).** You can use it for consoles and power control, but it is still being built and has had no independent security review. Try it on a test server first and USE IT AT YOUR OWN RISK.
 >
 > **Made with AI.** The code was written by Claude Opus 5.6, an AI model from Anthropic. [Read more](#how-ai-was-used).
 
@@ -18,6 +18,7 @@ Virt Workbench is a desktop app for working with the virtual machines (VMs) and 
 - Opens VM screens and container terminals in tabs
 - Starts, shuts down, stops and reboots guests (VMs and containers)
 - Keeps the list of guests and their status up to date, with a filter to find one quickly
+- Shows a guest's settings, whether it is on or off
 - Goes full screen, and sends Ctrl+Alt+Del to a VM
 - Signs in with your Proxmox VE user name and password, including accounts from a directory such as Active Directory
 - Supports authenticator app codes and recovery keys
@@ -46,9 +47,9 @@ Allow about 400 MB of disk space for the app.
 
 | File | For |
 | --- | --- |
-| `Virt-Workbench-Setup-0.1.0.exe` | Windows, installed like other programs |
-| `Virt-Workbench-Portable-0.1.0.exe` | Windows, without installing |
-| `Virt-Workbench-0.1.0.AppImage` | Linux |
+| `Virt-Workbench-Setup-0.2.0.exe` | Windows, installed like other programs |
+| `Virt-Workbench-Portable-0.2.0.exe` | Windows, without installing |
+| `Virt-Workbench-0.2.0.AppImage` | Linux |
 
 These files are for Intel and AMD (x64) processors.
 
@@ -56,7 +57,7 @@ The Windows programs are not signed, so Windows may show **Windows protected you
 
 ### Windows installer
 
-1. Open `Virt-Workbench-Setup-0.1.0.exe`.
+1. Open `Virt-Workbench-Setup-0.2.0.exe`.
 2. Select **Next** on the welcome page. Then read the licence and select **I Agree**.
 3. Choose who to install it for. If you choose only yourself, you don't need an administrator.
 4. Choose the folder and select **Install**. If you are installing for everyone, Windows asks for an administrator at this point.
@@ -66,7 +67,7 @@ To remove it, go to **Settings > Apps > Installed apps**. You can also right-cli
 
 ### Windows portable version
 
-Put `Virt-Workbench-Portable-0.1.0.exe` in any folder and open it. It unpacks itself each time, so it takes longer to start than the installed version.
+Put `Virt-Workbench-Portable-0.2.0.exe` in any folder and open it. It unpacks itself each time, so it takes longer to start than the installed version.
 
 It keeps its settings beside it, in a folder called `Virt-Workbench-Portable-Data`. To move it to another place or computer, move both. The folder holds your server addresses, accepted certificates and any remembered user names, but never passwords. Look after it as you would the servers' details.
 
@@ -78,8 +79,8 @@ To remove it, delete the file and the folder.
 2. Allow the file to run, then open it:
 
    ```bash
-   chmod +x Virt-Workbench-0.1.0.AppImage
-   ./Virt-Workbench-0.1.0.AppImage
+   chmod +x Virt-Workbench-0.2.0.AppImage
+   ./Virt-Workbench-0.2.0.AppImage
    ```
 
 An AppImage does not add itself to your app menu. To remove it, delete the file. If it doesn't start, see [If something goes wrong](#if-something-goes-wrong).
@@ -140,8 +141,9 @@ To use your own icon, replace `build/icon.png` with a picture of 512 by 512 pixe
 1. Select **Connect to a server**.
 2. Enter the server's address, such as `pve.example.local`. Add the port if it is not 8006.
 3. If the app can't verify the server's certificate, it shows the fingerprint. [Compare it with the server's](#check-a-certificate), then select **Accept and remember**.
-4. Enter your user name without the realm, so `jsmith` and not `jsmith@pve`. Enter your password and choose your realm.
-5. Select **Sign in**. If your account uses two-factor authentication, enter your code when asked.
+4. Enter your user name without the realm, so `jsmith` and not `jsmith@pve`. Enter your password and choose your realm. If you enter `root` in the `pam` realm, the app suggests using an account with [only the privileges you need](#permissions). You can still sign in.
+5. To keep the server in the sidebar for next time, tick **Remember this server and my user name**. Your password is never saved.
+6. Select **Sign in**. If your account uses two-factor authentication, enter your code when asked.
 
 To add another server, choose **File > Connect to server**.
 
@@ -153,10 +155,18 @@ To add another server, choose **File > Connect to server**.
 - **Find a guest:** type part of its name or ID in the box at the top of the sidebar. Press Esc to clear it.
 - **Resize the sidebar:** drag its edge. Double-click the edge to go back to the normal width.
 - **Start, shut down, stop or reboot:** right-click the guest in the sidebar. For the guest in the open tab, you can also use the toolbar or the **Guest** menu. **Shut down** asks the guest to close cleanly. **Stop** cuts the power, so unsaved work may be lost.
+- **See a guest's settings:** select a guest that is off, and its tab shows them. For a running guest, select **Show or hide console view** in the toolbar, or **View > Console view**. You see its settings beside a dimmed picture of its screen, which ignores your keyboard and mouse. Select **Show console** to go back.
+- **Change a guest's settings:** right-click the guest and select **Settings**, or select **Change settings** beside its devices. You can change its memory, processors, network, options and notes. You can also change a VM's CD/DVD image, and a container's swap, IP addresses, host name and DNS. Nothing is sent until you select **Save**. Some changes to a running guest wait until it next starts, and the app says which. Others apply at once, such as a running container's memory and addresses. Disks can't be changed in the app yet.
+- **Read a guest's notes:** they are below its devices, with their Markdown or HTML layout. Pictures from the internet are not loaded, so you see their description instead. A link shows its full address and asks before it opens in your browser.
 - **Close a tab:** this closes only the console. The guest keeps running.
-- **Disconnect from a server:** right-click its name in the sidebar, or use the **File** menu.
+- **Disconnect from a server:** right-click its name in the sidebar, or use the **File** menu. A server you chose to have remembered stays in the sidebar as disconnected, and is still there when you next open the app. Select it to sign in again. The app doesn't contact it until you do.
+- **Remove a server from the sidebar:** right-click its name and select **Remove from sidebar**. The app forgets its address, your user name and the certificate you accepted. Nothing changes on the server.
 
 ![The right-click menu of a guest: Open console, Start, Shut down, Stop and Reboot](docs/images/guest-menu.png)
+
+The settings of a running VM, with its screen dimmed:
+
+![A VM's memory, processors, disks, network and notes, beside a dimmed picture of its desktop](docs/images/settings.png)
 
 Containers open as a text terminal:
 
@@ -187,23 +197,48 @@ The app can only do what your Proxmox VE account allows. Your account needs thes
 
 | Privilege | Lets you |
 | --- | --- |
-| `VM.Audit` | See the guest in the list |
+| `VM.Audit` | See the guest in the list, and its settings and notes |
 | `VM.Console` | Open its console |
 | `VM.PowerMgmt` | Start, shut down, stop and reboot it |
 
-An administrator can create a role with only these privileges and give it to a user. This example gives `jsmith@pve` access to guest 101. Run it as root on a Proxmox VE node:
+To change a guest's settings, it also needs the ones for the parts you want to change:
+
+| Privilege | Lets you change |
+| --- | --- |
+| `VM.Config.Memory` | Memory, and a container's swap |
+| `VM.Config.CPU` | Processors |
+| `VM.Config.CDROM` | A VM's CD/DVD image. To see ISO images, it also needs `Datastore.Audit` on their storage |
+| `VM.Config.Network` | Network adapters, and a container's host name and DNS. For an adapter, it also needs `SDN.Use` on the bridge, such as `/sdn/zones/localnetwork/vmbr0` |
+| `VM.Config.Options` | Start at boot, protection and notes, and a VM's name, operating system and guest agent |
+
+An administrator can create roles with only these privileges and give them to a user. Run these examples as root on a Proxmox VE node.
+
+To let `jsmith@pve` use guest 101, but not change its settings:
 
 ```bash
-pveum role add VirtWorkbench -privs "VM.Audit VM.Console VM.PowerMgmt"
-pveum acl modify /vms/101 --users jsmith@pve --roles VirtWorkbench
+pveum role add VirtWorkbenchUser -privs "VM.Audit VM.Console VM.PowerMgmt"
+pveum acl modify /vms/101 --users jsmith@pve --roles VirtWorkbenchUser
 ```
+
+To let them change the settings of guest 102 too, with ISO images from the storage `local` and the bridge `vmbr0`:
+
+```bash
+pveum role add VirtWorkbenchEdit -privs "VM.Audit VM.Console VM.PowerMgmt VM.Config.Memory VM.Config.CPU VM.Config.CDROM VM.Config.Network VM.Config.Options"
+pveum role add VirtWorkbenchISO -privs "Datastore.Audit"
+pveum role add VirtWorkbenchNet -privs "SDN.Use"
+pveum acl modify /vms/102 --users jsmith@pve --roles VirtWorkbenchEdit
+pveum acl modify /storage/local --users jsmith@pve --roles VirtWorkbenchISO
+pveum acl modify /sdn/zones/localnetwork/vmbr0 --users jsmith@pve --roles VirtWorkbenchNet
+```
+
+A role given on one guest replaces the ones the user has from higher up, such as on `/vms`. That is why the second role repeats the first three privileges.
 
 Avoid using `root@pam` for everyday work.
 
 ## Security
 
 - Passwords, codes and sign-in tickets are never saved to disk.
-- The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember my user name for this host**.
+- The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember this server and my user name**. **Remove from sidebar** deletes everything it has saved about that server.
 - It sends nothing to a server until it has verified the certificate or you have accepted its fingerprint. It warns you if an accepted certificate changes later.
 - It verifies certificates against its own built-in list of public certificate authorities, not your computer's list. If your organisation runs its own authority, you will be asked to check the fingerprint, even if your web browser accepts the certificate.
 
@@ -265,7 +300,7 @@ AI-written code can contain mistakes that are easy to miss. Look through the cod
 
 © 2026 Harry Cox ([fir35t0rm](https://github.com/fir35t0rm)). Released under the [MIT License](LICENSE): you may use, change and share the code if you keep the copyright and licence notice. The components below keep their own licences.
 
-Virt Workbench uses [Electron](https://www.electronjs.org), [noVNC](https://novnc.com), [xterm.js](https://xtermjs.org), [React](https://react.dev) and [ws](https://github.com/websockets/ws). Their versions, licences and authors are listed in the app under **Help > About and credits**, and their full licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). That file also covers the small program from the [AppImage](https://appimage.org) project that starts the Linux version.
+Virt Workbench uses [Electron](https://www.electronjs.org), [noVNC](https://novnc.com), [xterm.js](https://xtermjs.org), [React](https://react.dev), [Marked](https://marked.js.org) and [ws](https://github.com/websockets/ws). Their versions, licences and authors are listed in the app under **Help > About and credits**, and their full licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt). That file also covers the small program from the [AppImage](https://appimage.org) project that starts the Linux version.
 
 The app icon ([build/icon.png](build/icon.png)) was made by Harry Cox from two open-source icons, found through [Iconstack](https://iconstack.io). Both were resized, recoloured and joined together:
 

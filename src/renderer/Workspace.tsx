@@ -12,8 +12,10 @@ import { ConfirmDialog } from './ConfirmDialog.tsx';
 import { ConsoleView, type ConsoleHandle } from './ConsoleView.tsx';
 import { ContextMenu, type MenuItem } from './ContextMenu.tsx';
 import { FullScreenBar } from './FullScreenBar.tsx';
+import { GuestFacts, GuestSummary } from './GuestDetails.tsx';
 import {
   consoleProblem,
+  editProblem,
   guestKey,
   NO_GUEST,
   POWER_ACTIONS,
@@ -24,17 +26,23 @@ import {
 } from './guestActions.ts';
 import { MenuBar } from './MenuBar.tsx';
 import { PreferencesDialog } from './PreferencesDialog.tsx';
+import { SettingsDialog } from './SettingsDialog.tsx';
 import { Sidebar } from './Sidebar.tsx';
 import { TabStrip } from './TabStrip.tsx';
 import { Toolbar } from './Toolbar.tsx';
 import { useGuestLists } from './useGuestLists.ts';
+import { useGuestSettings } from './useGuestSettings.ts';
 import { Welcome } from './Welcome.tsx';
 
 interface Props {
   sessions: Session[];
-  /** Opens the connect dialog, to sign in again when given an earlier session. */
+  /** Servers that stay in the sidebar while they are not connected. */
+  saved: SessionInfo[];
+  /** Opens the connect dialog. Given a server used before, it goes straight to the password. */
   onConnect: (previous?: SessionInfo) => void;
   onDisconnect: (address: string) => void;
+  /** Disconnects, and deletes what the app has saved about the server. */
+  onForget: (address: string) => void;
 }
 
 interface OpenTabs {
@@ -50,7 +58,7 @@ interface MenuState {
   y: number;
 }
 
-export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
+export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }: Props) {
   const { lists, refresh } = useGuestLists(
     sessions.filter((session) => !session.ended).map((session) => session.address),
   );
@@ -62,6 +70,14 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
   const [progress, setProgress] = useState<Record<string, string>>({});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [confirming, setConfirming] = useState<{ guest: Guest; info: PowerActionInfo } | null>(null);
+  /** The guest whose settings window is open. */
+  const [editing, setEditing] = useState<Guest | null>(null);
+  /** Goes up with each save, so that the settings on screen are read again. */
+  const [saves, setSaves] = useState(0);
+  /** What the user should know after a save. */
+  const [notice, setNotice] = useState('');
+  /** The address of a server the user may be about to remove. */
+  const [removing, setRemoving] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [sidebar, setSidebar] = useState(true);
@@ -69,6 +85,8 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
   const [filter, setFilter] = useState('');
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [scale, setScale] = useState(true);
+  /** Running guests that show their settings, with the console as a picture beside them. */
+  const [consoleHidden, setConsoleHidden] = useState<Record<string, boolean>>({});
   const [fullScreen, setFullScreen] = useState(false);
   /** Consoles that are connected now, by guest. */
   const [consoles, setConsoles] = useState<Record<string, ConsoleHandle>>({});
@@ -113,6 +131,8 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
   async function run(guest: Guest, info: PowerActionInfo) {
     const key = guestKey(guest);
     setActionError('');
+    // A guest that has just started is there to be used.
+    if (info.action === 'start') showConsole(key, true);
     setProgress((current) => ({ ...current, [key]: info.progress }));
     const result = await window.api.power(guest.server, guest.vmid, info.action);
     await refresh(guest.server);
@@ -121,6 +141,24 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
       const where = `${guest.vmid} ${guest.name} on ${serverName(guest.server)}`;
       setActionError(`${info.label} did not work for ${where}. ${result.error}`);
     }
+  }
+
+  function showConsole(key: string, on: boolean) {
+    setConsoleHidden(({ [key]: _old, ...others }) => (on ? others : { ...others, [key]: true }));
+    if (on) setEnterCount((count) => count + 1);
+  }
+
+  function settingsSaved(guest: Guest, waiting: string[]) {
+    setEditing(null);
+    setSaves((count) => count + 1);
+    setNotice(
+      waiting.length === 0
+        ? ''
+        : `Saved. These change when ${guest.vmid} ${guest.name} next starts: ${waiting.join(', ')}. Use Reboot in this app, or shut it down and start it.${
+            guest.type === 'qemu' ? ' Restarting from inside the VM is not enough.' : ''
+          }`,
+    );
+    void refresh(guest.server);
   }
 
   function request(guest: Guest, info: PowerActionInfo) {
@@ -154,8 +192,14 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
     });
   }
 
-  function disconnect(address: string) {
+  /** Closes what the app shows of a server. When it is next connected, its guests show again. */
+  function closeServer(address: string) {
     keepTabs((tab) => tab.server !== address);
+    setFolded(({ [address]: _old, ...others }) => others);
+  }
+
+  function disconnect(address: string) {
+    closeServer(address);
     onDisconnect(address);
   }
 
@@ -184,10 +228,20 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
     }));
   }
 
+  function settingsItem(guest: Guest | undefined): MenuItem {
+    return {
+      label: 'Settings',
+      problem: guest ? editProblem(guest) : NO_GUEST,
+      separated: true,
+      onSelect: () => guest && setEditing(guest),
+    };
+  }
+
   function guestMenu(guest: Guest): MenuItem[] {
     return [
       { label: 'Open console', problem: consoleProblem(guest), onSelect: () => openTab(guest) },
       ...powerItems(guest),
+      settingsItem(guest),
     ];
   }
 
@@ -210,11 +264,24 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
 
   function serverMenu(address: string): MenuItem[] {
     const session = sessions.find((item) => item.address === address);
+    const remove = {
+      label: 'Remove from sidebar',
+      problem: '',
+      onSelect: () => setRemoving(address),
+    };
+    if (!session) {
+      const server = saved.find((item) => item.address === address);
+      return [
+        { label: 'Sign in', problem: '', onSelect: () => onConnect(server) },
+        { ...remove, separated: true },
+      ];
+    }
     return [
-      session?.ended
+      session.ended
         ? { label: 'Sign in again', problem: '', onSelect: () => onConnect(session) }
         : { label: 'Refresh list', problem: '', onSelect: () => void refresh(address) },
       { label: 'Disconnect', problem: '', separated: true, onSelect: () => disconnect(address) },
+      remove,
     ];
   }
 
@@ -222,6 +289,9 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
   const fullScreenProblem = hasTabs ? '' : 'Open a guest in a tab first.';
   const enterFullScreen = () => void window.api.setFullScreen(true);
   const activeConsole = activeKey === null ? undefined : consoles[activeKey];
+  const consoleViewProblem = active ? consoleProblem(active) : NO_GUEST;
+  const consoleShown = activeKey !== null && !consoleViewProblem && !consoleHidden[activeKey];
+  const toggleConsole = () => activeKey !== null && showConsole(activeKey, !consoleShown);
 
   const menus = [
     {
@@ -253,6 +323,12 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
           onSelect: () => setSidebar(!sidebar),
         },
         {
+          label: 'Console view',
+          problem: consoleViewProblem,
+          checked: consoleShown,
+          onSelect: toggleConsole,
+        },
+        {
           label: 'Scale console to fit',
           problem: '',
           checked: scale,
@@ -279,7 +355,9 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
         {
           label: 'Send Ctrl+Alt+Del',
           problem: !activeConsole
-            ? 'No console is connected in this tab.'
+            ? consoleShown || consoleViewProblem
+              ? 'No console is connected in this tab.'
+              : 'Show the console first.'
             : activeConsole.sendCtrlAltDel
               ? ''
               : 'This is only for virtual machines.',
@@ -287,6 +365,7 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
           separated: true,
           onSelect: () => activeConsole?.sendCtrlAltDel?.(),
         },
+        settingsItem(active),
       ],
     },
     { label: 'Tabs', items: tabMenu(activeKey) },
@@ -351,6 +430,9 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
           busy={active !== undefined && busy(active)}
           onAction={request}
           onConnect={() => onConnect()}
+          consoleShown={consoleShown}
+          consoleViewProblem={consoleViewProblem}
+          onConsoleView={toggleConsole}
           fullScreenProblem={fullScreenProblem}
           onFullScreen={enterFullScreen}
         />
@@ -367,6 +449,7 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
         {sidebar && !fullScreen && (
           <Sidebar
             sessions={sessions}
+            saved={saved}
             lists={lists}
             activeKey={activeKey}
             progress={progress}
@@ -385,7 +468,7 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
             }
             refreshProblem={refreshProblem}
             onRefresh={refreshAll}
-            onSignInAgain={onConnect}
+            onSignIn={onConnect}
           />
         )}
         <main>
@@ -394,6 +477,14 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
             <div className="message banner" role="alert">
               <span>{actionError}</span>
               <button type="button" onClick={() => setActionError('')}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {notice && (
+            <div className="advice banner" role="status">
+              <span>{notice}</span>
+              <button type="button" onClick={() => setNotice('')}>
                 Dismiss
               </button>
             </div>
@@ -423,7 +514,12 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
                     active={key === activeKey}
                     enterCount={enterCount}
                     scale={scale}
+                    // Full screen is for using the guest.
+                    preview={!fullScreen && consoleHidden[key] === true}
+                    onShowConsole={() => showConsole(key, true)}
                     onHandle={onHandle}
+                    saves={saves}
+                    onEdit={setEditing}
                     onStart={(guest) => request(guest, POWER_ACTIONS[0]!)}
                   />
                 </div>
@@ -439,6 +535,30 @@ export function Workspace({ sessions, onConnect, onDisconnect }: Props) {
           key={`${menu.label}-${menu.x}-${menu.y}`}
           {...menu}
           onClose={() => setMenu(null)}
+        />
+      )}
+      {editing && (
+        <SettingsDialog
+          guest={editing}
+          onClose={() => setEditing(null)}
+          onSaved={(waiting) => settingsSaved(editing, waiting)}
+        />
+      )}
+      {removing !== null && (
+        <ConfirmDialog
+          title={`Remove ${serverName(removing)}?`}
+          text={`This app forgets its address, your user name and the certificate you accepted.${
+            sessions.some((item) => item.address === removing)
+              ? ' You are disconnected, and its tabs close.'
+              : ''
+          } Nothing changes on the server.`}
+          confirmLabel="Remove"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            setRemoving(null);
+            closeServer(removing);
+            onForget(removing);
+          }}
         />
       )}
       {confirming && (
@@ -463,28 +583,75 @@ interface PanelProps extends Omit<ComponentProps<typeof ConsoleView>, 'guest'> {
   guest: Guest | undefined;
   missing: { text: string; onSignIn?: () => void };
   onStart: (guest: Guest) => void;
+  /** Goes up when settings have been saved. */
+  saves: number;
+  onEdit: (guest: Guest) => void;
 }
 
-/** What a tab shows: the console, or why there is none. */
-function GuestPanel({ name, guest, missing, onStart, ...view }: PanelProps) {
-  const { progress } = view;
-  const problem = guest ? consoleProblem(guest) : missing.text;
-
-  if (guest && !problem) return <ConsoleView guest={guest} {...view} />;
+/** What a tab shows: the guest, or why it is not there. */
+function GuestPanel({ name, guest, missing, onStart, saves, onEdit, ...view }: PanelProps) {
+  if (guest) return <ListedGuest guest={guest} {...{ onStart, saves, onEdit }} {...view} />;
   return (
     <div className="empty">
-      <h2>{guest?.name ?? name}</h2>
-      <p>{progress ? `This guest is ${progress}` : problem}</p>
-      {guest && !powerProblem(guest, 'start', progress !== undefined) && (
-        <button type="button" className="primary" onClick={() => onStart(guest)}>
-          Start
-        </button>
-      )}
-      {!guest && missing.onSignIn && (
+      <h2>{name}</h2>
+      <p>{view.progress ? `This guest is ${view.progress}` : missing.text}</p>
+      {missing.onSignIn && (
         <button type="button" className="primary" onClick={missing.onSignIn}>
           Sign in again
         </button>
       )}
+    </div>
+  );
+}
+
+/** The console, or the guest's settings with its screen beside them. */
+function ListedGuest({
+  guest,
+  onStart,
+  saves,
+  onEdit,
+  ...view
+}: ComponentProps<typeof ConsoleView> & Pick<PanelProps, 'onStart' | 'saves' | 'onEdit'>) {
+  const { progress, active, preview } = view;
+  const problem = consoleProblem(guest);
+  const details = preview || Boolean(problem);
+  const settings = useGuestSettings(guest, details && active, saves);
+  const cannotEdit = editProblem(guest);
+
+  // The console keeps its place whether or not the settings show, so it stays connected.
+  return (
+    <div className={details ? 'guest-view with-details' : 'guest-view'}>
+      {details && (
+        <div className="summary" role="region" aria-label={`Settings of ${guest.name}`}>
+          <h2>{guest.name}</h2>
+          <button
+            type="button"
+            aria-disabled={Boolean(cannotEdit)}
+            title={cannotEdit}
+            onClick={() => {
+              if (!cannotEdit) onEdit(guest);
+            }}
+          >
+            Change settings
+          </button>
+          <GuestSummary {...settings} />
+        </div>
+      )}
+      <div className="stage">
+        {problem ? (
+          <div className="blank-screen">
+            <p>{progress ? `This guest is ${progress}` : problem}</p>
+            {!powerProblem(guest, 'start', progress !== undefined) && (
+              <button type="button" className="primary" onClick={() => onStart(guest)}>
+                Start
+              </button>
+            )}
+          </div>
+        ) : (
+          <ConsoleView guest={guest} {...view} />
+        )}
+        {details && <GuestFacts guest={guest} status={progress ?? guest.status} {...settings} />}
+      </div>
     </div>
   );
 }

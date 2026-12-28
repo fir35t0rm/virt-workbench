@@ -41,7 +41,7 @@ test('a server with one node does not name it', async () => {
 test('right-click offers the actions, and Cancel does nothing', async () => {
   await guest(101).click({ button: 'right' });
   assert.deepEqual(await page.getByRole('menu').getByRole('menuitem').allTextContents(), [
-    'Open console', 'Start', 'Shut down', 'Stop', 'Reboot',
+    'Open console', 'Start', 'Shut down', 'Stop', 'Reboot', 'Settings',
   ]);
   assert.equal(await menuItem('Start').getAttribute('aria-disabled'), 'true');
   await picture('context-menu');
@@ -60,7 +60,7 @@ test('the menu works from the keyboard and closes with Escape', async () => {
   await page.keyboard.press('Shift+F10');
   await menuItem('Open console').waitFor();
   await page.keyboard.press('ArrowUp');
-  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Reboot');
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Settings');
   await page.keyboard.press('Escape');
   await page.getByRole('menu').waitFor({ state: 'detached' });
 });

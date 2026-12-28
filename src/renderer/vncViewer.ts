@@ -8,6 +8,7 @@ export function openVnc(
   id: string,
   password: string,
   scale: boolean,
+  preview: boolean,
   events: ViewerEvents,
 ): Viewer {
   let closeReason = '';
@@ -16,7 +17,12 @@ export function openVnc(
   const rfb = new RFB(container, channel as unknown as WebSocket, {
     credentials: { username: '', target: '', password },
   });
-  rfb.scaleViewport = scale;
+  let fit = scale;
+  const show = (small: boolean) => {
+    rfb.viewOnly = small;
+    rfb.scaleViewport = small || fit;
+  };
+  show(preview);
   rfb.background = 'transparent';
 
   // noVNC has set its own handler by now. Wrap it to keep the reason.
@@ -44,8 +50,10 @@ export function openVnc(
       if (open) rfb.disconnect();
     },
     setScale: (on) => {
-      rfb.scaleViewport = on;
+      fit = on;
+      show(rfb.viewOnly);
     },
+    setPreview: show,
     sendCtrlAltDel: () => rfb.sendCtrlAltDel(),
   };
 }

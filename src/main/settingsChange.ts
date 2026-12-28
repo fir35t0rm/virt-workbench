@@ -1,0 +1,277 @@
+/**
+ * Turns the choices in the settings window into a request to the host. Everything from the window
+ * is checked here, because a comma in the wrong place could add an option nobody chose.
+ */
+import { isIPv4, isIPv6 } from 'node:net';
+import {
+  VM_SYSTEMS,
+  type Addresses,
+  type EditableSettings,
+  type SettingsChange,
+} from '../shared/edit.ts';
+import type { Guest } from '../shared/types.ts';
+import { isOn, labelDevice, parse } from './guestSettings.ts';
+
+/** GET {guest}/config: the values after a restart, and the digest of the configuration. */
+export type ConfigReply = Record<string, unknown>;
+
+const MIN_MEMORY = 16;
+const MAX_NOTES = 8192;
+const HOST_NAME = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+const BRIDGE = /^[a-z][\w.-]*$/i;
+/** A file on a storage. No commas, because they separate options. */
+export const ISO_IMAGE = /^[a-z][\w.-]*:iso\/[^,\p{Cc}]+$/iu;
+
+const MAX_MEMORY = 4_194_304;
+
+const text = (config: ConfigReply, key: string) => String(config[key] ?? '');
+
+/** Memory is written as "4096" or "current=4096". */
+function memoryOf(config: ConfigReply): number {
+  const { first, options } = parse(text(config, 'memory') || '512');
+  return Number(first || options.get('current'));
+}
+
+function agentIsOn(value: string): boolean {
+  const { first, options } = parse(value);
+  return isOn(first || options.get('enabled'));
+}
+
+/** A CD/DVD drive's image, or null for any other device. */
+function imageOf(key: string, value: string): string | null {
+  if (!/^(ide|sata|scsi)\d+$/.test(key)) return null;
+  const { first, options } = parse(value);
+  // A cloud-init drive looks like a CD/DVD drive, but the host fills it.
+  if (options.get('media') !== 'cdrom' || value.includes('cloudinit')) return null;
+  return first || (options.get('file') ?? 'none');
+}
+
+/** Where each part of an adapter's addresses is kept. */
+const ADDRESS_OPTIONS = { ipv4: 'ip', gateway4: 'gw', ipv6: 'ip6', gateway6: 'gw6' } as const;
+
+export function readEditable(type: Guest['type'], config: ConfigReply): EditableSettings {
+  const container = type === 'lxc';
+  const digest = text(config, 'digest');
+  if (!digest) throw new Error('The host did not say which version of the settings this is.');
+  const least = Number(config.balloon ?? 0);
+  const keys = Object.keys(config).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  return {
+    type,
+    digest,
+    memory: memoryOf(config),
+    leastMemory: !container && least > 0 ? least : null,
+    swap: container ? Number(config.swap ?? 512) : null,
+    sockets: container ? null : Number(config.sockets ?? 1),
+    cores: container && config.cores === undefined ? null : Number(config.cores ?? 1),
+    drives: keys.flatMap((id) => {
+      const image = container ? null : imageOf(id, text(config, id));
+      return image === null ? [] : [{ id, label: labelDevice('qemu', id, text(config, id)), image }];
+    }),
+    adapters: keys.filter((id) => /^net\d+$/.test(id)).map((id) => {
+      const { options } = parse(text(config, id));
+      const vlan = options.get('tag');
+      return {
+        id,
+        label: labelDevice(type, id, text(config, id)),
+        bridge: options.get('bridge') ?? '',
+        vlan: vlan ? Number(vlan) : null,
+        connected: !isOn(options.get('link_down')),
+        ...(container && {
+          addresses: {
+            ipv4: options.get('ip') ?? '',
+            gateway4: options.get('gw') ?? '',
+            ipv6: options.get('ip6') ?? '',
+            gateway6: options.get('gw6') ?? '',
+          },
+        }),
+      };
+    }),
+    name: text(config, container ? 'hostname' : 'name'),
+    system: container ? null : text(config, 'ostype') || 'other',
+    startAtBoot: isOn(text(config, 'onboot')),
+    guestAgent: container ? null : agentIsOn(text(config, 'agent')),
+    dnsServers: container ? text(config, 'nameserver') : null,
+    searchDomains: container ? text(config, 'searchdomain') : null,
+    protection: isOn(text(config, 'protection')),
+    notes: text(config, 'description'),
+  };
+}
+
+/** Sets one option in "virtio=02:00:00:00:00:01,bridge=vmbr0", or removes it, and keeps the rest. */
+function withOption(value: string, name: string, setting: string | null): string {
+  const parts = value.split(',');
+  const index = parts.findIndex((part) => part.startsWith(`${name}=`));
+  if (setting === null) return index < 0 ? value : parts.toSpliced(index, 1).join(',');
+  const option = `${name}=${setting}`;
+  return (index < 0 ? [...parts, option] : parts.with(index, option)).join(',');
+}
+
+function wholeNumber(value: unknown, least: number, most: number, what: string): number {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= least && value <= most) {
+    return value;
+  }
+  throw new Error(`${what} must be a whole number from ${least} to ${most}.`);
+}
+
+/** Checks a fixed address, such as "192.0.2.10/24". Proxmox VE takes no prefix below 8. */
+function checkAddress(value: string, version: 4 | 6): void {
+  const [address = '', prefix = '', ...more] = value.split('/');
+  const right = version === 4 ? isIPv4(address) : isIPv6(address) && !address.includes('%');
+  const most = version === 4 ? 32 : 128;
+  if (right && /^\d{1,3}$/.test(prefix) && Number(prefix) >= 8 && Number(prefix) <= most && !more.length) return;
+  throw new Error(
+    `Enter an IPv${version} address with its prefix length, such as ${version === 4 ? '192.0.2.10/24' : '2001:db8::10/64'}.`,
+  );
+}
+
+/** Puts new addresses into an adapter's line. A gateway stays only beside a fixed address. */
+function withAddresses(value: string, now: Addresses, change: Partial<Addresses>): string {
+  let line = value;
+  for (const version of [4, 6] as const) {
+    const [addressKey, gatewayKey] = [`ipv${version}`, `gateway${version}`] as const;
+    if (change[addressKey] === undefined && change[gatewayKey] === undefined) continue;
+    const address = String(change[addressKey] ?? now[addressKey]).trim();
+    const words = version === 4 ? ['', 'dhcp', 'manual'] : ['', 'dhcp', 'manual', 'auto'];
+    const fixed = !words.includes(address);
+    if (fixed) checkAddress(address, version);
+    const gateway = fixed ? String(change[gatewayKey] ?? now[gatewayKey]).trim() : '';
+    if (gateway && !(version === 4 ? isIPv4(gateway) : isIPv6(gateway) && !gateway.includes('%'))) {
+      throw new Error(`The IPv${version} gateway is not an IPv${version} address.`);
+    }
+    line = withOption(line, ADDRESS_OPTIONS[addressKey], address || null);
+    line = withOption(line, ADDRESS_OPTIONS[gatewayKey], gateway || null);
+  }
+  return line;
+}
+
+/** Splits a list that people may type with commas or spaces, and checks each part. */
+function checkedList(value: string, isRight: (part: string) => boolean, problem: string): string {
+  const parts = value.split(/[\s,;]+/).filter(Boolean);
+  if (!parts.every(isRight)) throw new Error(problem);
+  return parts.join(' ');
+}
+
+/**
+ * Works out what to send. Holds only options whose value is new, and is empty if none is.
+ * "delete" names the options to remove, as the host expects.
+ */
+export function buildChange(
+  type: Guest['type'],
+  config: ConfigReply,
+  change: SettingsChange,
+): Record<string, string> {
+  const now = readEditable(type, config);
+  const form: Record<string, string> = {};
+  const removed: string[] = [];
+  // A part that this kind of guest does not have is null.
+  for (const key of ['swap', 'sockets', 'system', 'guestAgent', 'dnsServers', 'searchDomains'] as const) {
+    if (change[key] !== undefined && now[key] === null) throw new Error('This guest has no such setting.');
+  }
+  if (change.leastMemory !== undefined && type === 'lxc') throw new Error('This guest has no such setting.');
+
+  const memory = change.memory === undefined
+    ? now.memory
+    : wholeNumber(change.memory, MIN_MEMORY, MAX_MEMORY, 'Memory');
+  const least = change.leastMemory === undefined
+    ? now.leastMemory
+    : wholeNumber(change.leastMemory, MIN_MEMORY, MAX_MEMORY, 'The least memory');
+  if (memory !== now.memory) form.memory = String(memory);
+  if (least !== now.leastMemory) form.balloon = String(least);
+  if ((form.memory || form.balloon) && least !== null && least > memory) {
+    throw new Error(`The least memory (${least} MiB) can't be more than the memory (${memory} MiB).`);
+  }
+
+  if (change.swap !== undefined) {
+    const swap = wholeNumber(change.swap, 0, MAX_MEMORY, 'Swap');
+    if (swap !== now.swap) form.swap = String(swap);
+  }
+
+  const sockets = change.sockets === undefined ? now.sockets : wholeNumber(change.sockets, 1, 16, 'Sockets');
+  // Only a container can go without a number, to use all of the host's.
+  const all = type === 'lxc' && change.cores === null;
+  const cores =
+    change.cores === undefined ? now.cores : all ? null : wholeNumber(change.cores, 1, 1024, 'Cores');
+  if (sockets !== now.sockets) form.sockets = String(sockets);
+  if (cores !== now.cores) {
+    if (cores === null) removed.push('cores');
+    else form.cores = String(cores);
+  }
+  // The host would save this, but then refuse to start the virtual machine.
+  const inUse = Number(config.vcpus ?? 0);
+  if ((form.sockets || form.cores) && inUse > (sockets ?? 1) * (cores ?? 1)) {
+    throw new Error(
+      `This virtual machine is set to use ${inUse} processors at the start, so it needs at least that many. To use fewer, change "VCPUs" in Proxmox VE first.`,
+    );
+  }
+
+  for (const [id, image] of Object.entries(change.drives ?? {})) {
+    const drive = now.drives.find((item) => item.id === id);
+    if (!drive) throw new Error('That CD/DVD drive is no longer there.');
+    if (image === drive.image) continue;
+    if (image !== 'none' && !ISO_IMAGE.test(image)) throw new Error('That is not an ISO image.');
+    form[id] = `${image},media=cdrom`;
+  }
+
+  for (const [id, { bridge, vlan, connected, addresses }] of Object.entries(change.adapters ?? {})) {
+    const adapter = now.adapters.find((item) => item.id === id);
+    if (!adapter) throw new Error('That network adapter is no longer there.');
+    const before = text(config, id);
+    let value = before;
+    if (bridge !== undefined) {
+      if (!BRIDGE.test(bridge)) throw new Error('Choose a bridge.');
+      value = withOption(value, 'bridge', bridge);
+    }
+    if (vlan !== undefined) {
+      value = withOption(value, 'tag', vlan === null ? null : String(wholeNumber(vlan, 1, 4094, 'The VLAN')));
+    }
+    if (connected !== undefined) value = withOption(value, 'link_down', connected ? null : '1');
+    if (addresses !== undefined) {
+      if (!adapter.addresses) throw new Error('This guest has no such setting.');
+      value = withAddresses(value, adapter.addresses, addresses);
+    }
+    if (value !== before) form[id] = value;
+  }
+
+  if (change.name !== undefined && change.name !== now.name) {
+    if (!HOST_NAME.test(change.name)) {
+      throw new Error('The name can have letters, numbers, hyphens and dots only, such as "web-01".');
+    }
+    form[type === 'lxc' ? 'hostname' : 'name'] = change.name;
+  }
+  if (change.system !== undefined && change.system !== now.system) {
+    if (!Object.hasOwn(VM_SYSTEMS, String(change.system))) throw new Error('Choose an operating system.');
+    form.ostype = String(change.system);
+  }
+  const flag = (on: boolean) => (on ? '1' : '0');
+  if (change.startAtBoot !== undefined && change.startAtBoot !== now.startAtBoot) {
+    form.onboot = flag(change.startAtBoot);
+  }
+  if (change.protection !== undefined && change.protection !== now.protection) {
+    form.protection = flag(change.protection);
+  }
+  if (change.guestAgent !== undefined && change.guestAgent !== now.guestAgent) {
+    const [first = '', ...others] = text(config, 'agent').split(',');
+    // Written as "1,fstrim_cloned_disks=1" or "enabled=1,...". The other options stay.
+    const rest = first === '' || /^(enabled=)?\w+$/.test(first) ? others : [first, ...others];
+    form.agent = [flag(change.guestAgent === true), ...rest.filter((part) => !part.startsWith('enabled='))].join(',');
+  }
+  const lists = [
+    ['nameserver', change.dnsServers, now.dnsServers, (part: string) => isIPv4(part) || isIPv6(part), 'Enter DNS servers as IP addresses, separated by spaces.'],
+    ['searchdomain', change.searchDomains, now.searchDomains, (part: string) => HOST_NAME.test(part), 'Enter search domains such as "example.com", separated by spaces.'],
+  ] as const;
+  for (const [key, value, before, isRight, problem] of lists) {
+    if (value === undefined || value === before) continue;
+    const list = checkedList(String(value), isRight, problem);
+    if (list) form[key] = list;
+    else if (before) removed.push(key);
+  }
+  if (change.notes !== undefined && change.notes !== now.notes) {
+    if (change.notes.length > MAX_NOTES) {
+      throw new Error(`The notes are too long. The most is ${MAX_NOTES} characters.`);
+    }
+    if (change.notes) form.description = change.notes;
+    else removed.push('description');
+  }
+  if (removed.length > 0) form.delete = removed.join(',');
+  return form;
+}

@@ -59,6 +59,12 @@ export function powerProblem(guest: Guest, action: PowerAction, busy: boolean): 
   return running ? '' : 'This guest is not running.';
 }
 
+/** Why the settings window cannot open, or an empty string when it can. */
+export function editProblem(guest: Guest): string {
+  if (guest.canEdit.length > 0) return '';
+  return 'You do not have permission to do this. It needs a VM.Config privilege, such as VM.Config.Options.';
+}
+
 /** Why a console cannot open, or an empty string when it can. */
 export function consoleProblem(guest: Guest): string {
   if (!guest.canConsole) {

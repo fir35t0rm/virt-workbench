@@ -37,6 +37,14 @@ export interface MockGuest {
   returnsIn?: number;
 }
 
+/** One line of the host's reply about a guest's settings. */
+export interface MockSetting {
+  key: string;
+  value?: string | number;
+  pending?: string | number;
+  delete?: number;
+}
+
 export interface Picture {
   width: number;
   height: number;
@@ -52,9 +60,15 @@ export interface MockHost {
   offline: Set<string>;
   /** What the account may do, by path. */
   permissions: Record<string, Record<string, number>>;
+  /** Guests' settings, by ID. */
+  settings: Map<number, MockSetting[]>;
   /** What VM screens show, by ID. Others show one flat colour. */
   pictures: Map<number, Picture>;
   seen: { method: string; url: string; body: string }[];
+  /** ISO images, by storage. */
+  images: Record<string, string[]>;
+  /** Makes the next save fail with this text. */
+  failNextSave: string;
   /** Makes the next task fail with this text. */
   failNextTask: string;
   /** Every console opened so far. */
@@ -63,6 +77,8 @@ export interface MockHost {
   terminals: { vmid: number; node: string; peer: WebSocket; typed: string; sizes: string[] }[];
   /** Keys pressed in consoles, as "vmid:key". */
   keys: string[];
+  /** How many times the mouse has moved or clicked in a VM's screen. */
+  pointerEvents: number;
   close(): void;
 }
 
@@ -89,8 +105,94 @@ function makeCertificate(name: string): { key: Buffer; cert: Buffer } {
   }
 }
 
+function settingsOf(mock: MockHost, { vmid }: MockGuest): MockSetting[] {
+  let list = mock.settings.get(vmid);
+  if (!list) {
+    list = [{ key: 'memory', value: '2048' }, { key: 'cores', value: 1 }, { key: 'digest', value: 'first' }];
+    mock.settings.set(vmid, list);
+  }
+  if (!list.some((item) => item.key === 'digest')) list.push({ key: 'digest', value: 'first' });
+  return list;
+}
+
+/** Settings a running guest takes only when it next starts, as with a real host's usual options. */
+const NEED_RESTART = {
+  qemu: ['memory', 'cores', 'sockets', 'agent', 'ostype'],
+  lxc: ['nameserver', 'searchdomain'],
+};
+/** The privilege for each setting, from Proxmox VE's API2/Qemu.pm and LXC.pm. */
+const SETTING_PRIVILEGES: Record<MockGuest['type'], [RegExp, string][]> = {
+  qemu: [
+    [/^(memory|balloon)$/, 'VM.Config.Memory'],
+    [/^(cores|sockets)$/, 'VM.Config.CPU'],
+    [/^(ide|sata|scsi)\d+$/, 'VM.Config.CDROM'],
+    [/^net\d+$/, 'VM.Config.Network'],
+    [/^(name|ostype|onboot|protection|agent|description)$/, 'VM.Config.Options'],
+  ],
+  lxc: [
+    [/^(memory|swap)$/, 'VM.Config.Memory'],
+    [/^cores$/, 'VM.Config.CPU'],
+    [/^(net\d+|hostname|nameserver|searchdomain)$/, 'VM.Config.Network'],
+    [/^(onboot|protection|description)$/, 'VM.Config.Options'],
+  ],
+};
+
+/** Gives the reason if it refuses: a text, or a reason for each setting. */
+function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): string | object | null {
+  const list = settingsOf(mock, guest);
+  const digest = list.find((item) => item.key === 'digest');
+  if (form.get('digest') !== digest?.value) {
+    return guest.type === 'qemu'
+      ? 'checksum mismatch (file change by other user?)'
+      : 'detected modified configuration - file changed by other user? Try again.';
+  }
+  const removed = form.get('delete')?.split(',') ?? [];
+  const waits = (key: string) => guest.status === 'running' && NEED_RESTART[guest.type].includes(key);
+  const changes = [...form].filter(([key]) => key !== 'digest' && key !== 'delete');
+  for (const key of [...changes.map(([name]) => name), ...removed]) {
+    const privilege = SETTING_PRIVILEGES[guest.type].find(([pattern]) => pattern.test(key))?.[1];
+    if (!privilege) return { [key]: 'property is not defined in schema' };
+    const path = `/vms/${guest.vmid}`;
+    if (!mock.permissions[path]?.[privilege]) return `Permission check failed (${path}, ${privilege})`;
+  }
+  if (mock.failNextSave) {
+    const reason = mock.failNextSave;
+    mock.failNextSave = '';
+    return { [changes[0]![0]]: `${reason}\n` };
+  }
+  digest!.value = `${digest!.value}+`;
+  for (const key of removed) {
+    const index = list.findIndex((item) => item.key === key);
+    if (index < 0) continue;
+    if (waits(key)) list[index]!.delete = 1;
+    else list.splice(index, 1);
+  }
+  for (const [key, value] of changes) {
+    let item = list.find((entry) => entry.key === key);
+    if (!item) list.push((item = { key }));
+    if (waits(key)) item.pending = value;
+    else {
+      item.value = value;
+      delete item.pending;
+    }
+    if (key === 'name' || key === 'hostname') guest.name = value;
+  }
+  return null;
+}
+
+/** A guest takes the changes that waited when it starts. */
+function applyWaiting(mock: MockHost, guest: MockGuest): void {
+  const list = settingsOf(mock, guest).filter((item) => !item.delete);
+  for (const item of list) {
+    if (item.pending !== undefined) item.value = item.pending;
+    delete item.pending;
+  }
+  mock.settings.set(guest.vmid, list);
+}
+
 /** A tiny VNC server that shows one still picture. Anything but VNC is echoed back. */
-function serveScreen(peer: WebSocket, vmid: number, { keys, pictures }: MockHost): void {
+function serveScreen(peer: WebSocket, vmid: number, mock: MockHost): void {
+  const { keys, pictures } = mock;
   const { width, height, pixels } = pictures.get(vmid) ?? {
     width: 64,
     height: 40,
@@ -119,6 +221,7 @@ function serveScreen(peer: WebSocket, vmid: number, { keys, pictures }: MockHost
         update.writeUInt16BE(height, 10);
         peer.send(Buffer.concat([update, pixels]));
       }
+      if (data[0] === 5) mock.pointerEvents++;
       if (data[0] === 4 && data[1] === 1) keys.push(`${vmid}:${String.fromCharCode(data.readUInt32BE(4))}`);
     }
     step++;
@@ -157,7 +260,10 @@ export async function startMockHost({
   const guest = (vmid: number, name: string, type: MockGuest['type'], status: string): MockGuest => ({
     vmid, name, type, status, listed: status, node: 'n1',
   });
-  const all = { 'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1 };
+  const all = {
+    'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1, 'VM.Config.Memory': 1, 'VM.Config.CPU': 1,
+    'VM.Config.CDROM': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1,
+  };
   const mock: MockHost = {
     target: { host, port },
     pin: '',
@@ -173,12 +279,45 @@ export async function startMockHost({
     permissions: {
       '/vms/101': all, '/vms/102': { 'VM.Audit': 1 }, '/vms/103': all, '/vms/104': all, '/vms/201': all,
     },
+    settings: new Map([
+      [101, [
+        { key: 'memory', value: '4096', pending: '8192' },
+        { key: 'cores', value: 2 },
+        { key: 'sockets', value: 1 },
+        { key: 'ostype', value: 'l26' },
+        { key: 'scsi0', value: 'local-lvm:vm-101-disk-0,iothread=1,size=32G' },
+        { key: 'ide2', value: 'local:iso/debian-13.2.0-amd64-netinst.iso,media=cdrom,size=790M' },
+        { key: 'net0', value: 'virtio=02:00:00:00:01:01,bridge=vmbr0,firewall=1,tag=10' },
+        { key: 'onboot', value: 1 },
+        { key: 'agent', value: 'enabled=1' },
+        { key: 'description', value: 'Web server for the lab.\n<b>Restart after updates.</b>\n' },
+        { key: 'meta', value: 'creation-qemu=9.2.0,ctime=1764550000' },
+        { key: 'cipassword', value: '**********' },
+        { key: 'digest', value: 'abc' },
+      ]],
+      [201, [
+        { key: 'memory', value: 512 },
+        { key: 'swap', value: 512 },
+        { key: 'cores', value: 1 },
+        { key: 'hostname', value: 'dns-01' },
+        { key: 'ostype', value: 'debian' },
+        { key: 'rootfs', value: 'local-lvm:vm-201-disk-0,size=8G' },
+        { key: 'net0', value: 'name=eth0,bridge=vmbr0,hwaddr=02:00:00:00:02:01,ip=dhcp,type=veth' },
+        { key: 'unprivileged', value: 1 },
+      ]],
+    ] as [number, MockSetting[]][]),
     pictures: new Map(),
     seen: [],
+    images: {
+      local: ['local:iso/debian-13.2.0-amd64-netinst.iso', 'local:iso/virtio-win.iso'],
+      nas: ['nas:iso/ubuntu-24.04.3-live-server-amd64.iso'],
+    },
+    failNextSave: '',
     failNextTask: '',
     screens: [],
     terminals: [],
     keys: [],
+    pointerEvents: 0,
     close: () => {
       server.close();
       server.closeAllConnections();
@@ -193,9 +332,9 @@ export async function startMockHost({
       const url = request.url ?? '';
       const method = request.method ?? '';
       mock.seen.push({ method, url, body });
-      const reply = (data: unknown, status = 200, message = 'OK') => {
+      const reply = (data: unknown, status = 200, message = 'OK', errors?: object) => {
         response.writeHead(status, message, { 'Content-Type': 'application/json' });
-        response.end(JSON.stringify({ data }));
+        response.end(JSON.stringify({ data, errors }));
       };
       const form = new URLSearchParams(body);
       const route = url.replace('/api2/json', '');
@@ -244,6 +383,15 @@ export async function startMockHost({
           : reply({ status: 'stopped', exitstatus: entry.result });
       }
 
+      if (/^\/nodes\/[^/]+\/network\?type=any_bridge$/.test(route)) {
+        return reply([{ iface: 'vmbr1', type: 'bridge' }, { iface: 'vmbr0', type: 'bridge' }]);
+      }
+      if (/^\/nodes\/[^/]+\/storage\?content=iso&enabled=1$/.test(route)) {
+        return reply(Object.keys(mock.images).map((storage) => ({ storage, content: 'iso' })));
+      }
+      const storage = /^\/nodes\/[^/]+\/storage\/([^/]+)\/content\?content=iso$/.exec(route)?.[1];
+      if (storage) return reply((mock.images[storage] ?? []).map((volid) => ({ volid, format: 'iso' })));
+
       const match = /^\/nodes\/[^/]+\/(qemu|lxc)\/(\d+)\/(.+)$/.exec(route);
       const found = mock.guests.find((g) => g.vmid === Number(match?.[2]) && g.type === match?.[1]);
       if (!match || !found) return reply(null, 501, 'not implemented');
@@ -258,6 +406,22 @@ export async function startMockHost({
           return reply(null, 403, 'Permission check failed (/vms/102, VM.Console)');
         }
         return reply({ port: '5900', ticket: 'PVEVNC:abc+/=' });
+      }
+      if (match[3] === 'pending') return reply(settingsOf(mock, found));
+      if (match[3] === 'config' && method === 'GET') {
+        return reply(
+          Object.fromEntries(
+            settingsOf(mock, found)
+              .filter((item) => !item.delete)
+              .map(({ key, value, pending }) => [key, pending ?? value]),
+          ),
+        );
+      }
+      if (match[3] === 'config' && method === 'PUT') {
+        const error = saveSettings(mock, found, form);
+        if (typeof error === 'string') return reply(null, error.startsWith('Permission') ? 403 : 500, error);
+        if (error) return reply(null, 400, 'Parameter verification failed.', error);
+        return reply(null);
       }
       if (match[3] === 'status/current') {
         if (found.returnsIn !== undefined && found.returnsIn-- === 0) {
@@ -280,6 +444,7 @@ export async function startMockHost({
           found.status = action === 'start' ? 'running' : 'stopped';
           // As on a real host, the task ends while the guest is still off.
           if (action === 'reboot') found.returnsIn = 3;
+          if (action === 'start' || action === 'reboot') applyWaiting(mock, found);
           if (action !== 'start') {
             for (const { vmid, peer } of [...mock.screens, ...mock.terminals]) {
               if (vmid === found.vmid) peer.close();

@@ -6,7 +6,7 @@ import { buildInstallerText, buildNotices, INSTALLER_FILE, NOTICES_FILE } from '
 test('the third-party notices match the components the app ships', () => {
   const saved = fs.readFileSync(NOTICES_FILE, 'utf8').replace(/\r\n/g, '\n');
   assert.ok(saved === buildNotices(), 'Out of date. Run: npm run notices');
-  for (const part of ['Mozilla Public License', 'Widget Workshop', 'Jef Poskanzer', 'Vitaly Puzrin', 'Microsoft', 'Meta Platforms', 'Luigi Pinca', 'Johannes Passing', 'Tailwind Labs', 'Pictogrammers', 'Apache License', 'Miklos Szeredi', 'GNU LESSER GENERAL PUBLIC LICENSE', 'Dave Vasilevsky', 'Mark Adler', 'Daan Leijen', 'Rich Felker', 'Simon Peter']) {
+  for (const part of ['Mozilla Public License', 'Widget Workshop', 'Jef Poskanzer', 'Vitaly Puzrin', 'Microsoft', 'Meta Platforms', 'Luigi Pinca', 'John Gruber', 'Johannes Passing', 'Tailwind Labs', 'Pictogrammers', 'Apache License', 'Miklos Szeredi', 'GNU LESSER GENERAL PUBLIC LICENSE', 'Dave Vasilevsky', 'Mark Adler', 'Daan Leijen', 'Rich Felker', 'Simon Peter']) {
     assert.ok(saved.includes(part), part);
   }
 });

@@ -103,6 +103,32 @@ test('keeps the theme between runs, and ignores a damaged one', () => {
   }
 });
 
+test('lists only servers with a remembered user, and forgets one completely', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'client-settings-'));
+  const file = path.join(folder, 'hosts.json');
+  try {
+    const first = new Settings(folder);
+    first.update('a:8006', { pin: 'AA' });
+    first.update('a:8006', { realm: 'pve', username: 'ann' });
+    first.update('b:8006', { realm: 'pam', username: undefined, pin: 'BB' });
+    first.update('c:8006', { realm: 'lab.example', username: 'cy@corp' });
+    const again = new Settings(folder);
+    assert.deepEqual(again.savedServers, [
+      { address: 'a:8006', user: 'ann@pve' },
+      { address: 'c:8006', user: 'cy@corp@lab.example' },
+    ]);
+    again.forget('c:8006');
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /c:8006|cy@corp/);
+    assert.deepEqual(new Settings(folder).knownHosts, ['a:8006', 'b:8006']);
+    assert.equal(new Settings(folder).host('a:8006').pin, 'AA');
+    // Signing in without the box ticked takes the server out of the list.
+    again.update('a:8006', { realm: 'pve', username: undefined });
+    assert.deepEqual(new Settings(folder).savedServers, []);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test('the portable version keeps its data beside it, or says that it cannot', () => {
   const place = fs.mkdtempSync(path.join(os.tmpdir(), 'portable-'));
   try {

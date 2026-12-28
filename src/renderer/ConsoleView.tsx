@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Guest } from '../shared/types.ts';
 import { guestKey } from './guestActions.ts';
 import { openTerminal } from './terminalViewer.ts';
@@ -23,6 +23,10 @@ interface Props {
   enterCount: number;
   /** Fit the guest's screen to the tab, or show it at its real size with scroll bars. */
   scale: boolean;
+  /** Show a dimmed picture that ignores the keyboard and mouse, beside the guest's settings. */
+  preview: boolean;
+  /** Goes back to using the console. */
+  onShowConsole: () => void;
   /** Called with a handle on connecting, and without one when that ends. Must not change. */
   onHandle: (key: string, handle: ConsoleHandle | undefined) => void;
 }
@@ -34,6 +38,8 @@ export function ConsoleView({
   active,
   enterCount,
   scale,
+  preview,
+  onShowConsole,
   onHandle,
 }: Props) {
   const screen = useRef<HTMLDivElement>(null);
@@ -48,11 +54,11 @@ export function ConsoleView({
   const isTerminal = guest.type === 'lxc';
 
   useEffect(() => {
-    if (!active) wantsFocus.current = false;
-  }, [active]);
+    if (!active || preview) wantsFocus.current = false;
+  }, [active, preview]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || preview) return;
     wantsFocus.current = true;
     viewer.current?.focus();
     // Only when the user goes to a tab, not when `active` changes by itself.
@@ -62,16 +68,21 @@ export function ConsoleView({
   latestScale.current = scale;
   useEffect(() => viewer.current?.setScale(scale), [scale]);
 
+  const latestPreview = useRef(preview);
+  latestPreview.current = preview;
+  // Before the browser lays out the page, so that a terminal can keep the size it had.
+  useLayoutEffect(() => viewer.current?.setPreview(preview), [preview]);
+
   function sendCtrlAltDel() {
     viewer.current?.sendCtrlAltDel?.();
     viewer.current?.focus();
   }
 
   useEffect(() => {
-    if (state !== 'connected') return;
+    if (state !== 'connected' || preview) return;
     onHandle(key, isTerminal ? {} : { sendCtrlAltDel });
     return () => onHandle(key, undefined);
-  }, [state, key, isTerminal, onHandle]);
+  }, [state, preview, key, isTerminal, onHandle]);
 
   // The console drops while a guest reboots. Reconnect once the guest is back.
   const wasBusy = useRef(false);
@@ -112,8 +123,15 @@ export function ConsoleView({
       const { id, password } = result.value;
       viewer.current =
         password === null
-          ? openTerminal(screen.current!, id, events)
-          : openVnc(screen.current!, id, password, latestScale.current, events);
+          ? openTerminal(screen.current!, id, latestPreview.current, events)
+          : openVnc(
+              screen.current!,
+              id,
+              password,
+              latestScale.current,
+              latestPreview.current,
+              events,
+            );
     })();
 
     return () => {
@@ -124,15 +142,21 @@ export function ConsoleView({
   }, [server, vmid, attempt]);
 
   return (
-    <section className="console" aria-label={`Console of ${guest.name}`}>
+    <section className={preview ? 'console preview' : 'console'} aria-label={`Console of ${guest.name}`}>
       <header>
         <strong>
           {guest.vmid} {guest.name}
         </strong>
         <span className="muted" role="status" data-state={state}>
           {state === 'connecting' ? 'Connecting…' : state === 'connected' ? 'Connected' : 'Closed'}
+          {preview && ', view only'}
         </span>
-        {!isTerminal && (
+        {preview && (
+          <button type="button" className="primary" onClick={onShowConsole}>
+            Show console
+          </button>
+        )}
+        {!isTerminal && !preview && (
           <button
             type="button"
             disabled={state !== 'connected'}
@@ -153,7 +177,8 @@ export function ConsoleView({
           )}
         </div>
       )}
-      <div className="screen" ref={screen} hidden={state === 'closed'} />
+      {/* `inert` keeps the keyboard and mouse away from everything inside. */}
+      <div className="screen" ref={screen} hidden={state === 'closed'} inert={preview} />
     </section>
   );
 }
