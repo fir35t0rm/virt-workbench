@@ -6,11 +6,14 @@ import {
   type AdapterChange,
   type Addresses,
   type EditableAdapter,
+  type EditableDisk,
   type EditableDrive,
   type EditableSettings,
   type EditChoices,
   type EditPart,
+  type NewDisk,
   type SettingsChange,
+  type StorageChoice,
 } from '../shared/edit.ts';
 import type { DeviceKind, Guest } from '../shared/types.ts';
 import { DeviceIcon } from './GuestDetails.tsx';
@@ -38,6 +41,8 @@ const same = (a: unknown, b: unknown) => Object.is(a, b);
 const inGib = (mib: number) =>
   mib >= 1024 ? `${Number((mib / 1024).toFixed(2))} GiB` : `${Number.isNaN(mib) ? 0 : mib} MiB`;
 
+const inGibShort = (size: number) => `${Number.isNaN(size) ? 0 : Number(size.toFixed(2))} GiB`;
+
 function imageName(image: string): string {
   if (image === 'none') return 'Empty';
   if (image === 'cdrom') return "The host's drive";
@@ -61,14 +66,16 @@ export function SettingsDialog({ guest, onClose, onSaved }: Props) {
   const read = useCallback(async () => {
     const result = await window.api.editableSettings(server, vmid);
     if (result.ok) setBase(result.value);
-    return result.ok ? '' : result.error;
+    return result;
   }, [server, vmid]);
 
   useEffect(() => {
     dialog.current?.showModal();
-    void read().then(setError);
+    void read().then((result) => {
+      if (!result.ok) setError(result.error);
+    });
     void window.api.editChoices(server, vmid).then((result) => {
-      setChoices(result.ok ? result.value : { bridges: [], images: [] });
+      setChoices(result.ok ? result.value : { storages: [], bridges: [], images: [] });
     });
   }, [read, server, vmid]);
 
@@ -80,9 +87,13 @@ export function SettingsDialog({ guest, onClose, onSaved }: Props) {
     const result = await window.api.changeSettings(server, vmid, base.digest, change);
     if (result.ok) return onSaved(result.value);
     // The host may have saved some of it, or someone else may have changed something.
-    await read();
+    const fresh = await read();
     setBusy(false);
-    setError(result.error);
+    const known = new Set(base.disks.map((disk) => disk.id));
+    const added = fresh.ok && change.newDisk && fresh.value.disks.some((disk) => !known.has(disk.id));
+    // Saving again must not add a second one.
+    if (added) setChange(({ newDisk: _added, ...others }) => others);
+    setError(added ? `${result.error} The new disk was added, but check it before you use it.` : result.error);
   }
 
   const sections = base ? listSections(guest, base, change, choices, setChange) : [];
@@ -131,6 +142,24 @@ export function SettingsDialog({ guest, onClose, onSaved }: Props) {
                   <span className="muted">{item.value}</span>
                 </button>
               ))}
+              {!change.newDisk && (
+                <button
+                  type="button"
+                  className="add"
+                  aria-disabled={!guest.canEdit.includes('disk')}
+                  title={guest.canEdit.includes('disk') ? '' : `Your account needs ${EDIT_PRIVILEGES.disk}.`}
+                  onClick={() => {
+                    if (!guest.canEdit.includes('disk')) return;
+                    setChange((old) => ({
+                      ...old,
+                      newDisk: { storage: '', size: 8, ...(guest.type === 'lxc' && { path: '', backup: true }) },
+                    }));
+                    setOpen('new-disk');
+                  }}
+                >
+                  Add disk
+                </button>
+              )}
             </nav>
             <fieldset disabled={!allowed || busy} key={section.id}>
               <legend>{section.label}</legend>
@@ -254,6 +283,45 @@ function listSections(
         </>
       ),
     },
+    ...base.disks.map((disk): Section => {
+      const size = change.disks?.[disk.id] ?? disk.size;
+      return {
+        id: disk.id,
+        part: 'disk',
+        icon: 'disk',
+        label: disk.label,
+        value: `${inGibShort(size)} on ${disk.storage}`,
+        changed: !same(size, disk.size),
+        fields: (
+          <DiskFields
+            disk={disk}
+            size={size}
+            container={container}
+            onChange={(chosen) => setChange((old) => ({ ...old, disks: { ...old.disks, [disk.id]: chosen } }))}
+          />
+        ),
+      };
+    }),
+    ...(change.newDisk
+      ? [
+          {
+            id: 'new-disk',
+            part: 'disk',
+            icon: 'disk',
+            label: 'New disk',
+            value: inGibShort(change.newDisk.size),
+            changed: true,
+            fields: (
+              <NewDiskFields
+                disk={change.newDisk}
+                storages={choices?.storages ?? null}
+                onChange={(part) => setChange((old) => ({ ...old, newDisk: { ...old.newDisk!, ...part } }))}
+                onRemove={() => setChange(({ newDisk: _unwanted, ...others }) => others)}
+              />
+            ),
+          } satisfies Section,
+        ]
+      : []),
     ...base.drives.map((drive): Section => {
       const image = change.drives?.[drive.id] ?? drive.image;
       return {
@@ -479,6 +547,93 @@ function CheckField({ name, label, checked, onChange }: CheckProps) {
       />
       {label}
     </label>
+  );
+}
+
+interface DiskProps {
+  disk: EditableDisk;
+  size: number;
+  container: boolean;
+  onChange: (size: number) => void;
+}
+
+function DiskFields({ disk, size, container, onChange }: DiskProps) {
+  return (
+    <>
+      <NumberField
+        name="size"
+        label="Size in GiB"
+        least={Math.ceil(disk.size)}
+        value={size}
+        hint={`On the storage ${disk.storage}. It has ${inGibShort(disk.size)} now.`}
+        onChange={onChange}
+      />
+      <div role="status">
+        {size > disk.size && (
+          <p className="advice">
+            A disk can't be made smaller again.{' '}
+            {container
+              ? 'The container can use the new space straight away.'
+              : "Afterwards, enlarge the partition in the VM's own operating system to use the new space."}
+          </p>
+        )}
+      </div>
+    </>
+  );
+}
+
+interface NewDiskProps {
+  disk: NewDisk;
+  /** Null while they load. */
+  storages: StorageChoice[] | null;
+  onChange: (part: Partial<NewDisk>) => void;
+  onRemove: () => void;
+}
+
+function NewDiskFields({ disk, storages, onChange, onRemove }: NewDiskProps) {
+  const free = storages?.find((item) => item.id === disk.storage)?.free;
+  return (
+    <>
+      <label>
+        Storage
+        <select name="storage" value={disk.storage} onChange={(event) => onChange({ storage: event.target.value })}>
+          <option value="">Choose a storage</option>
+          {storages?.map((item) => (
+            <option key={item.id}>{item.id}</option>
+          ))}
+        </select>
+        <span className="muted">
+          {storages === null && 'Looking for storages…'}
+          {storages?.length === 0 && 'Your account needs Datastore.AllocateSpace on a storage for disks.'}
+          {typeof free === 'number' && `${inGibShort(free / 1024 ** 3)} free.`}
+        </span>
+      </label>
+      <NumberField name="newSize" label="Size in GiB" value={disk.size} onChange={(size) => onChange({ size })} />
+      {disk.path !== undefined && (
+        <>
+          <TextField
+            name="path"
+            label="Folder in the container"
+            value={disk.path}
+            placeholder="/data"
+            hint="If the folder already has files, they are hidden while the disk is there."
+            onChange={(path) => onChange({ path })}
+          />
+          <CheckField
+            name="backup"
+            label="Include this disk in backups"
+            checked={disk.backup === true}
+            onChange={(backup) => onChange({ backup })}
+          />
+        </>
+      )}
+      {disk.path === undefined && (
+        <p className="muted">The VM sees it as an empty disk. Format it in the VM's own operating system.</p>
+      )}
+      <button type="button" onClick={onRemove}>
+        Don't add it
+      </button>
+    </>
   );
 }
 

@@ -18,10 +18,12 @@ import type {
 import { formatAddress, type HostTarget } from './address.ts';
 import { describeSettings, labelSetting, type PendingItem } from './guestSettings.ts';
 import { hasPrivilege, type PermissionMap } from './permissions.ts';
-import { buildChange, ISO_IMAGE, readEditable, type ConfigReply } from './settingsChange.ts';
+import { buildChange, buildResizes, ISO_IMAGE, readEditable, type ConfigReply } from './settingsChange.ts';
 import { VerifiedAgent } from './tls.ts';
 
 const REQUEST_TIMEOUT_MS = 20_000;
+/** The host makes a container's new disk before it answers. */
+const NEW_DISK_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_REPLY_BYTES = 16 * 1024 * 1024;
 /** Tickets last two hours. Renewing hourly leaves room for a failed attempt. */
 const RENEW_INTERVAL_MS = 60 * 60 * 1000;
@@ -246,9 +248,12 @@ export class PveClient {
     const node = `/nodes/${encodeURIComponent(guest.node)}`;
     // One storage that does not answer must not hide the others.
     const list = <T>(path: string) => this.#request<T[]>('GET', node + path).catch((): T[] => []);
-    const [networks, storages] = await Promise.all([
+    const content = guest.type === 'lxc' ? 'rootdir' : 'images';
+    const [networks, storages, places, permissions] = await Promise.all([
       list<{ iface: string }>('/network?type=any_bridge'),
-      list<{ storage: string }>('/storage?content=iso&enabled=1'),
+      guest.type === 'lxc' ? [] : list<{ storage: string }>('/storage?content=iso&enabled=1'),
+      list<{ storage: string; avail?: number; active?: number }>(`/storage?content=${content}&enabled=1`),
+      this.#request<PermissionMap>('GET', '/access/permissions').catch((): PermissionMap => ({})),
     ]);
     const files = await Promise.all(
       storages.map(({ storage }) =>
@@ -256,6 +261,12 @@ export class PveClient {
       ),
     );
     return {
+      storages: places
+        .filter(
+          ({ storage, active }) =>
+            active !== 0 && hasPrivilege(permissions, `/storage/${storage}`, 'Datastore.AllocateSpace'),
+        )
+        .map(({ storage, avail }) => ({ id: storage, free: avail ?? null })),
       bridges: networks.map(({ iface }) => iface).sort(),
       images: files.flat().map(({ volid }) => volid).filter((volid) => ISO_IMAGE.test(volid)).sort(),
     };
@@ -267,14 +278,35 @@ export class PveClient {
     digest: string,
     change: SettingsChange,
   ): Promise<string[]> {
-    const config = await this.#config(guest);
+    let config = await this.#config(guest);
     if (config.digest !== digest) throw new Error(CHANGED_ELSEWHERE);
-    const form = buildChange(guest.type, config, change);
-    if (Object.keys(form).length === 0) return [];
-    const base = `/nodes/${encodeURIComponent(guest.node)}/${guest.type}/${guest.vmid}`;
+    const node = `/nodes/${encodeURIComponent(guest.node)}`;
+    const base = `${node}/${guest.type}/${guest.vmid}`;
+    const taken = change.newDisk
+      ? (await this.#request<PendingItem[]>('GET', `${base}/pending`)).map(({ key }) => key)
+      : [];
+    // Checks everything before anything is sent.
+    const resizes = buildResizes(guest.type, config, change);
+    buildChange(guest.type, config, change, taken);
+
+    // Each part goes with the newest digest, so the host refuses it if someone else gets in between.
+    // A new disk goes last, so that a failure before it cannot lead to a second one.
+    const finish = (task: unknown) =>
+      typeof task === 'string' ? this.#waitForTask(`${node}/tasks/${encodeURIComponent(task)}/status`) : undefined;
+    let form: Record<string, string>;
     try {
-      // The host compares the digest too, in case of a change since the check above.
-      await this.#request('PUT', `${base}/config`, { ...form, digest });
+      for (const resize of resizes) {
+        await finish(await this.#request('PUT', `${base}/resize`, { ...resize, digest: String(config.digest) }));
+        config = await this.#config(guest);
+      }
+      form = buildChange(guest.type, config, change, taken);
+      if (Object.keys(form).length === 0) return [];
+      // A virtual machine's new disk is made as a task. Containers have no such request.
+      const method = change.newDisk && guest.type === 'qemu' ? 'POST' : 'PUT';
+      const timeout = change.newDisk ? NEW_DISK_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+      await finish(
+        await this.#request(method, `${base}/config`, { ...form, digest: String(config.digest) }, timeout),
+      );
     } catch (error) {
       // The words differ between virtual machines and containers.
       if (error instanceof Error && /checksum mismatch|detected modified configuration/.test(error.message)) {
@@ -432,7 +464,12 @@ export class PveClient {
     }
   }
 
-  #request<T>(method: 'GET' | 'POST' | 'PUT', path: string, form?: Record<string, string>): Promise<T> {
+  #request<T>(
+    method: 'GET' | 'POST' | 'PUT',
+    path: string,
+    form?: Record<string, string>,
+    timeout = REQUEST_TIMEOUT_MS,
+  ): Promise<T> {
     const body = form ? new URLSearchParams(form).toString() : undefined;
     const hadTicket = this.#ticket;
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -482,7 +519,7 @@ export class PveClient {
           });
         },
       );
-      request.setTimeout(REQUEST_TIMEOUT_MS, () =>
+      request.setTimeout(timeout, () =>
         request.destroy(new Error('The host did not answer in time.')),
       );
       request.on('error', reject);

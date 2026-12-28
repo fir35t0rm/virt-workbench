@@ -69,6 +69,8 @@ export interface MockHost {
   images: Record<string, string[]>;
   /** Makes the next save fail with this text. */
   failNextSave: string;
+  /** Makes a running VM keep the next new disk, but report this. A real one does if it can't use it yet. */
+  failNextHotplug: string;
   /** Makes the next task fail with this text. */
   failNextTask: string;
   /** Every console opened so far. */
@@ -125,13 +127,14 @@ const SETTING_PRIVILEGES: Record<MockGuest['type'], [RegExp, string][]> = {
   qemu: [
     [/^(memory|balloon)$/, 'VM.Config.Memory'],
     [/^(cores|sockets)$/, 'VM.Config.CPU'],
-    [/^(ide|sata|scsi)\d+$/, 'VM.Config.CDROM'],
+    [/^(ide|sata|scsi|virtio)\d+$/, 'VM.Config.Disk'],
     [/^net\d+$/, 'VM.Config.Network'],
     [/^(name|ostype|onboot|protection|agent|description)$/, 'VM.Config.Options'],
   ],
   lxc: [
     [/^(memory|swap)$/, 'VM.Config.Memory'],
     [/^cores$/, 'VM.Config.CPU'],
+    [/^mp\d+$/, 'VM.Config.Disk'],
     [/^(net\d+|hostname|nameserver|searchdomain)$/, 'VM.Config.Network'],
     [/^(onboot|protection|description)$/, 'VM.Config.Options'],
   ],
@@ -150,7 +153,8 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
   const waits = (key: string) => guest.status === 'running' && NEED_RESTART[guest.type].includes(key);
   const changes = [...form].filter(([key]) => key !== 'digest' && key !== 'delete');
   for (const key of [...changes.map(([name]) => name), ...removed]) {
-    const privilege = SETTING_PRIVILEGES[guest.type].find(([pattern]) => pattern.test(key))?.[1];
+    const usual = SETTING_PRIVILEGES[guest.type].find(([pattern]) => pattern.test(key))?.[1];
+    const privilege = form.get(key)?.includes('media=cdrom') ? 'VM.Config.CDROM' : usual;
     if (!privilege) return { [key]: 'property is not defined in schema' };
     const path = `/vms/${guest.vmid}`;
     if (!mock.permissions[path]?.[privilege]) return `Permission check failed (${path}, ${privilege})`;
@@ -161,6 +165,19 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
     return { [changes[0]![0]]: `${reason}\n` };
   }
   digest!.value = `${digest!.value}+`;
+  let problem: object | null = null;
+  for (const change of changes) {
+    // "storage:8" makes a disk of 8 GiB.
+    const [, storage, size, options = ''] = /^([^:,]+):(\d+)(,.*)?$/.exec(change[1]) ?? [];
+    if (!storage) continue;
+    const path = `/storage/${storage}`;
+    if (!mock.permissions[path]?.['Datastore.AllocateSpace']) {
+      return `Permission check failed (${path}, Datastore.AllocateSpace)`;
+    }
+    change[1] = `${storage}:vm-${guest.vmid}-disk-${list.length}${options},size=${size}G`;
+    if (mock.failNextHotplug) problem = { [change[0]]: mock.failNextHotplug };
+    mock.failNextHotplug = '';
+  }
   for (const key of removed) {
     const index = list.findIndex((item) => item.key === key);
     if (index < 0) continue;
@@ -177,7 +194,24 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
     }
     if (key === 'name' || key === 'hostname') guest.name = value;
   }
-  return null;
+  return problem;
+}
+
+/** Gives the reason if it refuses. */
+function resizeDisk(mock: MockHost, guest: MockGuest, form: URLSearchParams): string {
+  const list = settingsOf(mock, guest);
+  const digest = list.find((item) => item.key === 'digest')!;
+  if (form.get('digest') !== digest.value) return 'checksum mismatch (file change by other user?)';
+  const path = `/vms/${guest.vmid}`;
+  if (!mock.permissions[path]?.['VM.Config.Disk']) return `Permission check failed (${path}, VM.Config.Disk)`;
+  const disk = list.find((item) => item.key === form.get('disk'));
+  const now = Number(/size=(\d+)G/.exec(String(disk?.value))?.[1]);
+  const wanted = Number(/^(\d+)G$/.exec(form.get('size') ?? '')?.[1]);
+  if (!disk || !wanted) return 'disk does not exist';
+  if (wanted < now) return 'shrinking disks is not supported';
+  disk.value = String(disk.value).replace(/size=\d+G/, `size=${wanted}G`);
+  digest.value = `${digest.value}+`;
+  return '';
 }
 
 /** A guest takes the changes that waited when it starts. */
@@ -262,7 +296,7 @@ export async function startMockHost({
   });
   const all = {
     'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1, 'VM.Config.Memory': 1, 'VM.Config.CPU': 1,
-    'VM.Config.CDROM': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1,
+    'VM.Config.CDROM': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1, 'VM.Config.Disk': 1,
   };
   const mock: MockHost = {
     target: { host, port },
@@ -278,6 +312,7 @@ export async function startMockHost({
     offline: new Set(),
     permissions: {
       '/vms/101': all, '/vms/102': { 'VM.Audit': 1 }, '/vms/103': all, '/vms/104': all, '/vms/201': all,
+      '/storage/local-lvm': { 'Datastore.AllocateSpace': 1 }, '/storage/nas': { 'Datastore.Audit': 1 },
     },
     settings: new Map([
       [101, [
@@ -313,6 +348,7 @@ export async function startMockHost({
       nas: ['nas:iso/ubuntu-24.04.3-live-server-amd64.iso'],
     },
     failNextSave: '',
+    failNextHotplug: '',
     failNextTask: '',
     screens: [],
     terminals: [],
@@ -389,6 +425,12 @@ export async function startMockHost({
       if (/^\/nodes\/[^/]+\/storage\?content=iso&enabled=1$/.test(route)) {
         return reply(Object.keys(mock.images).map((storage) => ({ storage, content: 'iso' })));
       }
+      if (/^\/nodes\/[^/]+\/storage\?content=(images|rootdir)&enabled=1$/.test(route)) {
+        return reply([
+          { storage: 'local-lvm', avail: 200 * 1024 ** 3, active: 1 },
+          { storage: 'nas', avail: 900 * 1024 ** 3, active: 1 },
+        ]);
+      }
       const storage = /^\/nodes\/[^/]+\/storage\/([^/]+)\/content\?content=iso$/.exec(route)?.[1];
       if (storage) return reply((mock.images[storage] ?? []).map((volid) => ({ volid, format: 'iso' })));
 
@@ -417,11 +459,24 @@ export async function startMockHost({
           ),
         );
       }
-      if (match[3] === 'config' && method === 'PUT') {
+      const startTask = (kind: string, result: string) => {
+        const id = `UPID:${node}:0000:0000:0000:${kind}:${found.vmid}:tester@pve:${tasks.size}`;
+        tasks.set(id, { polls: 0, result });
+        return reply(id);
+      };
+      // Containers have only PUT.
+      if (match[3] === 'config' && (method === 'PUT' || (method === 'POST' && found.type === 'qemu'))) {
         const error = saveSettings(mock, found, form);
+        if (method === 'POST' && error && typeof error === 'object') {
+          return startTask('qmconfig', Object.entries(error).map((entry) => entry.join(': ')).join());
+        }
         if (typeof error === 'string') return reply(null, error.startsWith('Permission') ? 403 : 500, error);
         if (error) return reply(null, 400, 'Parameter verification failed.', error);
-        return reply(null);
+        return method === 'POST' ? startTask('qmconfig', 'OK') : reply(null);
+      }
+      if (match[3] === 'resize' && method === 'PUT') {
+        const error = resizeDisk(mock, found, form);
+        return error ? reply(null, error.startsWith('Permission') ? 403 : 500, error) : startTask('resize', 'OK');
       }
       if (match[3] === 'status/current') {
         if (found.returnsIn !== undefined && found.returnsIn-- === 0) {

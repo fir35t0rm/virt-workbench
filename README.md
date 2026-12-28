@@ -156,7 +156,9 @@ To add another server, choose **File > Connect to server**.
 - **Resize the sidebar:** drag its edge. Double-click the edge to go back to the normal width.
 - **Start, shut down, stop or reboot:** right-click the guest in the sidebar. For the guest in the open tab, you can also use the toolbar or the **Guest** menu. **Shut down** asks the guest to close cleanly. **Stop** cuts the power, so unsaved work may be lost.
 - **See a guest's settings:** select a guest that is off, and its tab shows them. For a running guest, select **Show or hide console view** in the toolbar, or **View > Console view**. You see its settings beside a dimmed picture of its screen, which ignores your keyboard and mouse. Select **Show console** to go back.
-- **Change a guest's settings:** right-click the guest and select **Settings**, or select **Change settings** beside its devices. You can change its memory, processors, network, options and notes. You can also change a VM's CD/DVD image, and a container's swap, IP addresses, host name and DNS. Nothing is sent until you select **Save**. Some changes to a running guest wait until it next starts, and the app says which. Others apply at once, such as a running container's memory and addresses. Disks can't be changed in the app yet.
+- **Change a guest's settings:** right-click the guest and select **Settings**, or select **Change settings** beside its devices. You can change its memory, processors, network, options and notes. You can also change a VM's CD/DVD image, and a container's swap, IP addresses, host name and DNS. Nothing is sent until you select **Save**. Some changes to a running guest wait until it next starts, and the app says which. Others apply at once, such as a running container's memory and addresses.
+- **Enlarge a disk:** open **Settings**, select the disk and enter its new size. A disk can't be made smaller again. A container can use the new space straight away. For a VM, also enlarge the partition in its own operating system.
+- **Add a disk:** open **Settings** and select **Add disk**. Choose a storage and a size. For a container, also enter the folder where the disk appears. Backups include a container's new disk unless you untick that. Disks can't be removed or moved in the app yet.
 - **Read a guest's notes:** they are below its devices, with their Markdown or HTML layout. Pictures from the internet are not loaded, so you see their description instead. A link shows its full address and asks before it opens in your browser.
 - **Close a tab:** this closes only the console. The guest keeps running.
 - **Disconnect from a server:** right-click its name in the sidebar, or use the **File** menu. A server you chose to have remembered stays in the sidebar as disconnected, and is still there when you next open the app. Select it to sign in again. The app doesn't contact it until you do.
@@ -207,6 +209,7 @@ To change a guest's settings, it also needs the ones for the parts you want to c
 | --- | --- |
 | `VM.Config.Memory` | Memory, and a container's swap |
 | `VM.Config.CPU` | Processors |
+| `VM.Config.Disk` | Disks. It also needs `Datastore.AllocateSpace` on their storage |
 | `VM.Config.CDROM` | A VM's CD/DVD image. To see ISO images, it also needs `Datastore.Audit` on their storage |
 | `VM.Config.Network` | Network adapters, and a container's host name and DNS. For an adapter, it also needs `SDN.Use` on the bridge, such as `/sdn/zones/localnetwork/vmbr0` |
 | `VM.Config.Options` | Start at boot, protection and notes, and a VM's name, operating system and guest agent |
@@ -220,18 +223,22 @@ pveum role add VirtWorkbenchUser -privs "VM.Audit VM.Console VM.PowerMgmt"
 pveum acl modify /vms/101 --users jsmith@pve --roles VirtWorkbenchUser
 ```
 
-To let them change the settings of guest 102 too, with ISO images from the storage `local` and the bridge `vmbr0`:
+To let them change the settings of guest 102 too, with ISO images from the storage `local`, disks on `local-lvm` and the bridge `vmbr0`:
 
 ```bash
-pveum role add VirtWorkbenchEdit -privs "VM.Audit VM.Console VM.PowerMgmt VM.Config.Memory VM.Config.CPU VM.Config.CDROM VM.Config.Network VM.Config.Options"
+pveum role add VirtWorkbenchEdit -privs "VM.Audit VM.Console VM.PowerMgmt VM.Config.Memory VM.Config.CPU VM.Config.Disk VM.Config.CDROM VM.Config.Network VM.Config.Options"
 pveum role add VirtWorkbenchISO -privs "Datastore.Audit"
+pveum role add VirtWorkbenchDisk -privs "Datastore.AllocateSpace"
 pveum role add VirtWorkbenchNet -privs "SDN.Use"
 pveum acl modify /vms/102 --users jsmith@pve --roles VirtWorkbenchEdit
 pveum acl modify /storage/local --users jsmith@pve --roles VirtWorkbenchISO
+pveum acl modify /storage/local-lvm --users jsmith@pve --roles VirtWorkbenchDisk
 pveum acl modify /sdn/zones/localnetwork/vmbr0 --users jsmith@pve --roles VirtWorkbenchNet
 ```
 
 A role given on one guest replaces the ones the user has from higher up, such as on `/vms`. That is why the second role repeats the first three privileges.
+
+Proxmox VE has no limit on how much of a storage one user can fill. Leave out `VirtWorkbenchDisk` and `VM.Config.Disk` for people who don't need to add or enlarge disks.
 
 Avoid using `root@pam` for everyday work.
 

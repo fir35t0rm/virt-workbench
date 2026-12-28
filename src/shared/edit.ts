@@ -4,6 +4,7 @@
 export const EDIT_PRIVILEGES = {
   memory: 'VM.Config.Memory',
   processor: 'VM.Config.CPU',
+  disk: 'VM.Config.Disk',
   cd: 'VM.Config.CDROM',
   network: 'VM.Config.Network',
   options: 'VM.Config.Options',
@@ -27,6 +28,24 @@ export const VM_SYSTEMS: Record<string, string> = {
   solaris: 'Solaris',
   other: 'Other',
 };
+
+export interface EditableDisk {
+  id: string;
+  label: string;
+  storage: string;
+  /** In GiB. */
+  size: number;
+}
+
+/** A disk to add. */
+export interface NewDisk {
+  storage: string;
+  /** In GiB. */
+  size: number;
+  /** Containers only: the folder it appears as, and whether backups include it. */
+  path?: string;
+  backup?: boolean;
+}
 
 export interface EditableDrive {
   /** Its name in the configuration, such as "ide2". */
@@ -75,6 +94,8 @@ export interface EditableSettings {
   sockets: number | null;
   /** Null for a container that may use all of the host's. */
   cores: number | null;
+  /** Disks that can be enlarged. Leaves out folders of the host, and disks passed through whole. */
+  disks: EditableDisk[];
   drives: EditableDrive[];
   adapters: EditableAdapter[];
   name: string;
@@ -90,15 +111,26 @@ export interface EditableSettings {
   notes: string;
 }
 
+export interface StorageChoice {
+  id: string;
+  /** In bytes, or null if the host does not say. */
+  free: number | null;
+}
+
 /** What the drives and adapters can be set to. Holds only what the account may see. */
 export interface EditChoices {
+  /** Where the account may put this guest's disks. */
+  storages: StorageChoice[];
   bridges: string[];
   images: string[];
 }
 
 /** Only what the user changed. */
 export interface SettingsChange
-  extends Partial<Omit<EditableSettings, 'type' | 'digest' | 'drives' | 'adapters'>> {
+  extends Partial<Omit<EditableSettings, 'type' | 'digest' | 'disks' | 'drives' | 'adapters'>> {
+  /** The new size in GiB, by disk. */
+  disks?: Record<string, number>;
+  newDisk?: NewDisk;
   /** The new image, by drive. */
   drives?: Record<string, string>;
   adapters?: Record<string, AdapterChange>;

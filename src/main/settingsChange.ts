@@ -6,7 +6,9 @@ import { isIPv4, isIPv6 } from 'node:net';
 import {
   VM_SYSTEMS,
   type Addresses,
+  type EditableDisk,
   type EditableSettings,
+  type NewDisk,
   type SettingsChange,
 } from '../shared/edit.ts';
 import type { Guest } from '../shared/types.ts';
@@ -23,6 +25,15 @@ const BRIDGE = /^[a-z][\w.-]*$/i;
 export const ISO_IMAGE = /^[a-z][\w.-]*:iso\/[^,\p{Cc}]+$/iu;
 
 const MAX_MEMORY = 4_194_304;
+/** In GiB. */
+const MAX_DISK = 131_072;
+/** How many disks fit on each bus of a virtual machine. */
+const BUS_SLOTS = { scsi: 31, virtio: 16, sata: 6, ide: 4 } as const;
+const MOUNT_POINTS = 256;
+const STORAGE = /^[a-z][\w.-]*$/i;
+/** A folder in a container, without "." or ".." parts. Commas separate options. */
+const FOLDER = /^(\/(?!\.{1,2}(\/|$))[^/,\s\p{Cc}]+)+$/u;
+const UNITS_IN_GIB: Record<string, number> = { '': 1024 ** -3, K: 1024 ** -2, M: 1 / 1024, G: 1, T: 1024 };
 
 const text = (config: ConfigReply, key: string) => String(config[key] ?? '');
 
@@ -46,6 +57,17 @@ function imageOf(key: string, value: string): string | null {
   return first || (options.get('file') ?? 'none');
 }
 
+/** A disk that the host can enlarge, or null for anything else. */
+function diskOf(type: Guest['type'], key: string, value: string): EditableDisk | null {
+  if (!(type === 'lxc' ? /^(rootfs|mp\d+)$/ : /^(ide|sata|scsi|virtio)\d+$/).test(key)) return null;
+  const { first, options } = parse(value);
+  if (options.get('media') === 'cdrom') return null;
+  const storage = /^([^:/]+):/.exec(first || (options.get('file') ?? options.get('volume') ?? ''))?.[1];
+  const [, number, unit = ''] = /^(\d+(?:\.\d+)?)([KMGT]?)$/.exec(options.get('size') ?? '') ?? [];
+  if (!storage || !number) return null;
+  return { id: key, label: labelDevice(type, key, value), storage, size: Number(number) * UNITS_IN_GIB[unit]! };
+}
+
 /** Where each part of an adapter's addresses is kept. */
 const ADDRESS_OPTIONS = { ipv4: 'ip', gateway4: 'gw', ipv6: 'ip6', gateway6: 'gw6' } as const;
 
@@ -63,6 +85,10 @@ export function readEditable(type: Guest['type'], config: ConfigReply): Editable
     swap: container ? Number(config.swap ?? 512) : null,
     sockets: container ? null : Number(config.sockets ?? 1),
     cores: container && config.cores === undefined ? null : Number(config.cores ?? 1),
+    disks: keys
+      .flatMap((id) => diskOf(type, id, text(config, id)) ?? [])
+      // The disk a container starts from goes first.
+      .sort((a, b) => Number(b.id === 'rootfs') - Number(a.id === 'rootfs')),
     drives: keys.flatMap((id) => {
       const image = container ? null : imageOf(id, text(config, id));
       return image === null ? [] : [{ id, label: labelDevice('qemu', id, text(config, id)), image }];
@@ -151,14 +177,71 @@ function checkedList(value: string, isRight: (part: string) => boolean, problem:
   return parts.join(' ');
 }
 
+/** The disks to enlarge, with their new sizes as the host writes them. */
+export function buildResizes(
+  type: Guest['type'],
+  config: ConfigReply,
+  change: SettingsChange,
+): { disk: string; size: string }[] {
+  const { disks } = readEditable(type, config);
+  return Object.entries(change.disks ?? {}).flatMap(([id, size]) => {
+    const disk = disks.find((item) => item.id === id);
+    if (!disk) throw new Error('That disk is no longer there, or it cannot be enlarged.');
+    if (size === disk.size) return [];
+    wholeNumber(size, 1, MAX_DISK, `The size of "${disk.label}" in GiB`);
+    if (size < disk.size) {
+      throw new Error(`"${disk.label}" can't be made smaller. It has ${Number(disk.size.toFixed(2))} GiB now.`);
+    }
+    // The whole size, not the difference, so that sending it twice does no harm.
+    return [{ disk: id, size: `${size}G` }];
+  });
+}
+
 /**
- * Works out what to send. Holds only options whose value is new, and is empty if none is.
+ * The line for a new disk, and the first free place for it. `taken` has every name in use, with
+ * those that wait for a restart.
+ */
+function placeDisk(
+  type: Guest['type'],
+  config: ConfigReply,
+  { storage, size, path, backup }: NewDisk,
+  taken: string[],
+): [string, string] {
+  if (!STORAGE.test(String(storage))) throw new Error('Choose a storage for the new disk.');
+  const line = `${storage}:${wholeNumber(size, 1, MAX_DISK, 'The size of the new disk in GiB')}`;
+  const free = (name: string, slots: number) => {
+    const used = new Set([...taken, ...Object.keys(config)]);
+    const slot = Array.from({ length: slots }, (_, number) => `${name}${number}`).find((key) => !used.has(key));
+    if (!slot) throw new Error('There is no room for another disk.');
+    return slot;
+  };
+  if (type === 'lxc') {
+    const folder = String(path ?? '').trim().replace(/(?<=.)\/+$/, '');
+    if (!FOLDER.test(folder)) {
+      throw new Error('Enter the folder where the new disk appears in the container, such as "/data". It cannot have spaces or commas.');
+    }
+    const same = Object.keys(config).some(
+      (key) => /^mp\d+$/.test(key) && parse(text(config, key)).options.get('mp')?.replace(/\/+$/, '') === folder,
+    );
+    if (same) throw new Error(`Another disk already appears at ${folder}.`);
+    return [free('mp', MOUNT_POINTS), `${line},mp=${folder}${backup === false ? '' : ',backup=1'}`];
+  }
+  // The guest already has a driver for the kind of disk it uses now.
+  const first = readEditable(type, config).disks[0]?.id.replace(/\d+$/, '') as keyof typeof BUS_SLOTS | undefined;
+  const bus = first ?? 'scsi';
+  const thread = bus === 'scsi' && text(config, 'scsihw') === 'virtio-scsi-single' ? ',iothread=1' : '';
+  return [free(bus, BUS_SLOTS[bus]), line + thread];
+}
+
+/**
+ * Works out what to send, apart from new sizes of disks. Holds only options whose value is new, and is empty if none is.
  * "delete" names the options to remove, as the host expects.
  */
 export function buildChange(
   type: Guest['type'],
   config: ConfigReply,
   change: SettingsChange,
+  taken: string[] = [],
 ): Record<string, string> {
   const now = readEditable(type, config);
   const form: Record<string, string> = {};
@@ -202,6 +285,11 @@ export function buildChange(
     throw new Error(
       `This virtual machine is set to use ${inUse} processors at the start, so it needs at least that many. To use fewer, change "VCPUs" in Proxmox VE first.`,
     );
+  }
+
+  if (change.newDisk) {
+    const [slot, line] = placeDisk(type, config, change.newDisk, taken);
+    form[slot] = line;
   }
 
   for (const [id, image] of Object.entries(change.drives ?? {})) {

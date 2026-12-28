@@ -696,6 +696,12 @@ dialog.settings {
   text-align: left;
 }
 
+.settings nav button.add {
+  display: block;
+  border-top: 1px solid var(--line);
+  color: var(--accent);
+}
+
 .settings nav button[aria-current='true'] {
   background: var(--bg);
   box-shadow: inset 3px 0 var(--accent);

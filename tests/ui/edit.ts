@@ -16,7 +16,7 @@ const dialog = () => page.getByRole('dialog');
 const section = (id: string) => dialog().locator(`[data-section="${id}"]`);
 const save = () => dialog().getByRole('button', { name: 'Save' });
 const field = (name: string) => dialog().locator(`[name="${name}"]`);
-const saves = () => mock.seen.filter((item) => item.method === 'PUT').map((item) => new URLSearchParams(item.body));
+const saves = () => mock.seen.filter((item) => ['PUT', 'POST'].includes(item.method) && /\/(config|resize)$/.test(item.url)).map((item) => new URLSearchParams(item.body));
 const closed = () => dialog().waitFor({ state: 'detached' });
 
 async function openFromSidebar(vmid: number): Promise<void> {
@@ -194,6 +194,71 @@ test('changes a container, with its addresses and DNS', async () => {
     delete: 'cores',
   });
   await guest(201).getByText('201 dns-02').waitFor();
+});
+
+test('enlarges a disk and adds another', async () => {
+  mock.seen.length = 0;
+  await openFromSidebar(101);
+  await section('scsi0').click();
+  await field('size').fill('20');
+  await save().click();
+  await dialog().getByText("can't be made smaller. It has 32 GiB now").waitFor();
+  assert.deepEqual(saves(), []);
+  await field('size').fill('48');
+  await dialog().getByText("A disk can't be made smaller again").waitFor();
+  await dialog().getByRole('button', { name: 'Add disk' }).click();
+  assert.equal(await dialog().getByRole('button', { name: 'Add disk' }).count(), 0);
+  // "nas" is left out, because the account may not put disks there.
+  assert.deepEqual(await field('storage').locator('option').allTextContents(), ['Choose a storage', 'local-lvm']);
+  await field('storage').selectOption('local-lvm');
+  await dialog().getByText('200 GiB free').waitFor();
+  assert.equal(await field('path').count(), 0);
+  await field('newSize').fill('16');
+  await running.picture('edit-new-disk');
+  await save().click();
+  await closed();
+  assert.deepEqual(saves().map((form) => form.get('size') ?? form.get('scsi1')), ['48G', 'local-lvm:16']);
+  await page.locator('[data-vmid="101"]').click();
+  await page.getByRole('toolbar').getByRole('button', { name: 'Show or hide console view' }).click();
+  await setting(101, 'scsi1').getByText('16 GiB on local-lvm').waitFor();
+  assert.equal(await setting(101, 'scsi0').textContent(), '48 GiB on local-lvm');
+});
+
+test('a disk that was added despite an error is not added twice', async () => {
+  await openFromSidebar(101);
+  await dialog().getByRole('button', { name: 'Add disk' }).click();
+  await field('storage').selectOption('local-lvm');
+  await section('options').click();
+  await field('protection').check();
+  mock.failNextHotplug = 'hotplug problem - no such bus';
+  mock.seen.length = 0;
+  await save().click();
+  await dialog().getByText(/hotplug problem - no such bus.*The new disk was added/).waitFor();
+  assert.equal(await section('new-disk').count(), 0);
+  assert.equal(await section('scsi2').count(), 1);
+  assert.equal(await save().isDisabled(), true);
+  await page.keyboard.press('Escape');
+  await closed();
+  assert.equal(saves().length, 1);
+});
+
+test('adds a disk to a container, or changes its mind', async () => {
+  await openFromSidebar(201);
+  await dialog().getByRole('button', { name: 'Add disk' }).click();
+  await dialog().getByRole('button', { name: "Don't add it" }).click();
+  assert.equal(await save().isDisabled(), true);
+  await dialog().getByRole('button', { name: 'Add disk' }).click();
+  await field('storage').selectOption('local-lvm');
+  mock.seen.length = 0;
+  await save().click();
+  await dialog().getByText('Enter the folder where the new disk appears').waitFor();
+  assert.deepEqual(saves(), []);
+  await field('path').fill('/data');
+  assert.equal(await field('backup').isChecked(), true);
+  await running.picture('edit-new-container-disk');
+  await save().click();
+  await closed();
+  assert.equal(saves()[0]!.get('mp0'), 'local-lvm:8,mp=/data,backup=1');
 });
 
 test('offers only what the account may change', async () => {

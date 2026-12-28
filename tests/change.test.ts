@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { PveClient } from '../src/main/pveClient.ts';
-import { buildChange, readEditable, type ConfigReply } from '../src/main/settingsChange.ts';
+import { buildChange, buildResizes, readEditable, type ConfigReply } from '../src/main/settingsChange.ts';
 import { NO_ADDRESS_YET, type Addresses, type SettingsChange } from '../src/shared/edit.ts';
 import { PASSWORD, startMockHost, type MockHost } from './mockHost.ts';
 
@@ -26,7 +26,7 @@ const CONFIG: ConfigReply = {
 };
 const build = (change: SettingsChange, config = CONFIG) => buildChange('qemu', config, change);
 
-test('reads what the window can change, and no disks, cloud-init drives or secrets', () => {
+test('reads what the window can change, and no cloud-init drives or secrets', () => {
   const settings = readEditable('qemu', CONFIG);
   assert.deepEqual(settings.drives, [{ id: 'ide2', label: 'CD/DVD (IDE 2)', image: 'local:iso/a.iso' }]);
   assert.deepEqual(settings.adapters, [
@@ -34,6 +34,7 @@ test('reads what the window can change, and no disks, cloud-init drives or secre
     { id: 'net1', label: 'Network adapter 1', bridge: 'vmbr1', vlan: null, connected: false },
   ]);
   assert.deepEqual([settings.memory, settings.leastMemory, settings.guestAgent], [4096, 2048, true]);
+  assert.deepEqual(settings.disks, [{ id: 'scsi0', label: 'Hard disk (SCSI 0)', storage: 'local-lvm', size: 32 }]);
   assert.doesNotMatch(JSON.stringify(settings), /\*{10}|cloudinit|disk-0/);
   assert.equal(readEditable('qemu', { digest: 'x', memory: 'current=8192' }).memory, 8192);
   assert.throws(() => readEditable('qemu', { memory: 512 }), /which version/);
@@ -169,6 +170,57 @@ test('refuses what a container should not be sent', () => {
   for (const [change, reason] of refused) assert.throws(() => buildContainer(change), reason, JSON.stringify(change));
 });
 
+test('knows which disks can be enlarged, and their size', () => {
+  const sizes = (type: 'qemu' | 'lxc', config: ConfigReply) =>
+    readEditable(type, { digest: 'x', ...config }).disks.map(({ id, size }) => [id, Number(size.toFixed(3))]);
+  assert.deepEqual(sizes('qemu', {
+    virtio10: 'nas:104/vm-104-disk-1.qcow2,size=1T', virtio2: 'nas:104/vm-104-disk-2.qcow2,size=512M',
+    // Not these: a whole disk of the host, small helper disks and one that is not in use.
+    sata0: '/dev/disk/by-id/ata-disk,size=100G', efidisk0: 'nas:x,size=4M', tpmstate0: 'nas:y,size=4M', unused0: 'nas:z',
+    ide2: 'local:iso/a.iso,media=cdrom,size=5G',
+  }), [['virtio2', 0.5], ['virtio10', 1024]]);
+  assert.deepEqual(sizes('lxc', {
+    mp0: 'nas:201/vm-201-disk-1.raw,mp=/srv,size=8G', mp1: '/mnt/host,mp=/host', rootfs: 'local-lvm:vm-201-disk-0,size=2252M',
+  }), [['rootfs', 2.199], ['mp0', 8]]);
+});
+
+test('enlarges disks, and never makes one smaller', () => {
+  const resize = (disks: Record<string, number>) => buildResizes('qemu', CONFIG, { disks });
+  assert.deepEqual(resize({ scsi0: 40 }), [{ disk: 'scsi0', size: '40G' }]);
+  assert.deepEqual(resize({ scsi0: 32 }), []);
+  assert.throws(() => resize({ scsi0: 31 }), /can't be made smaller. It has 32 GiB/);
+  assert.throws(() => resize({ scsi0: 32.5 }), /whole number/);
+  assert.throws(() => resize({ scsi0: 1e9 }), /whole number/);
+  assert.throws(() => resize({ ide2: 900 }), /no longer there/);
+  assert.throws(() => resize({ scsi5: 900 }), /no longer there/);
+});
+
+test('puts a new disk in the first free place, on the bus the VM uses', () => {
+  const newDisk = { storage: 'local-lvm', size: 8 };
+  assert.deepEqual(build({ newDisk }), { scsi1: 'local-lvm:8' });
+  assert.deepEqual(build({ newDisk }, { ...CONFIG, scsihw: 'virtio-scsi-single' }), { scsi1: 'local-lvm:8,iothread=1' });
+  // scsi1 is about to be removed, so it is still in use.
+  assert.deepEqual(buildChange('qemu', CONFIG, { newDisk }, ['scsi0', 'scsi1']), { scsi2: 'local-lvm:8' });
+  assert.deepEqual(build({ newDisk }, { digest: 'x' }), { scsi0: 'local-lvm:8' });
+  assert.deepEqual(build({ newDisk }, { digest: 'x', virtio0: 'nas:a,size=8G' }), { virtio1: 'local-lvm:8' });
+  const full = Object.fromEntries([0, 1, 2, 3, 4, 5].map((n) => [`sata${n}`, 'nas:a,size=8G']));
+  assert.throws(() => build({ newDisk }, { digest: 'x', ...full }), /no room/);
+  assert.throws(() => build({ newDisk: { storage: '', size: 8 } }), /Choose a storage/);
+  assert.throws(() => build({ newDisk: { storage: 'nas:1,x', size: 8 } }), /Choose a storage/);
+  assert.throws(() => build({ newDisk: { storage: 'nas', size: 0 } }), /whole number/);
+});
+
+test('adds a disk to a container at a folder, with backups on', () => {
+  const add = (path: string, backup?: boolean) =>
+    buildContainer({ newDisk: { storage: 'nas', size: 4, path, backup } }, { ...CONTAINER, mp0: 'nas:x,mp=/srv/data,size=8G' });
+  assert.deepEqual(add('/data/', true), { mp1: 'nas:4,mp=/data,backup=1' });
+  assert.deepEqual(add('/var/lib/my.app', false), { mp1: 'nas:4,mp=/var/lib/my.app' });
+  assert.throws(() => add('/srv/data'), /already appears/);
+  for (const wrong of ['', '/', 'data', '/a/../etc', '/a,ro=1', '/a b', '/a//b']) {
+    assert.throws(() => add(wrong), /Enter the folder/, wrong);
+  }
+});
+
 let mock: MockHost;
 let client: PveClient;
 before(async () => {
@@ -183,7 +235,7 @@ after(() => {
 
 test('saves to the right guest, once, with the digest it read', async () => {
   const guest = (await client.guests()).find((item) => item.vmid === 101)!;
-  assert.deepEqual(guest.canEdit, ['memory', 'processor', 'cd', 'network', 'options']);
+  assert.deepEqual(guest.canEdit, ['memory', 'processor', 'disk', 'cd', 'network', 'options']);
   const { digest } = await client.editable(guest);
   mock.seen.length = 0;
   assert.deepEqual(await client.change(guest, digest, { memory: 2048, protection: true }), ['Memory']);
@@ -210,7 +262,7 @@ test('explains a refusal, and lists only what the account may change', async () 
 
 test('saves a container, and says what waits', async () => {
   const guest = (await client.guests()).find((item) => item.vmid === 201)!;
-  assert.deepEqual(guest.canEdit, ['processor', 'network', 'options']);
+  assert.deepEqual(guest.canEdit, ['processor', 'disk', 'network', 'options']);
   const { digest } = await client.editable(guest);
   mock.seen.length = 0;
   assert.deepEqual(await client.change(guest, digest, { cores: 2, dnsServers: '192.0.2.1' }), ['DNS servers']);
@@ -224,10 +276,30 @@ test('offers bridges and ISO images, and copes with a storage that fails', async
   const guest = (await client.guests()).find((item) => item.vmid === 101)!;
   mock.images.local!.push('local:iso/with,comma.iso');
   assert.deepEqual(await client.editChoices(guest), {
+    // The account may look at "nas", but not put disks there.
+    storages: [{ id: 'local-lvm', free: 200 * 1024 ** 3 }],
     bridges: ['vmbr0', 'vmbr1'],
     images: ['local:iso/debian-13.2.0-amd64-netinst.iso', 'local:iso/virtio-win.iso', 'nas:iso/ubuntu-24.04.3-live-server-amd64.iso'],
   });
   mock.offline.add('n1');
-  assert.deepEqual(await client.editChoices(guest), { bridges: [], images: [] });
+  assert.deepEqual(await client.editChoices(guest), { storages: [], bridges: [], images: [] });
   mock.offline.clear();
+});
+
+test('enlarges first and adds last, each with the newest digest', async () => {
+  const guest = (await client.guests()).find((item) => item.vmid === 101)!;
+  const { digest } = await client.editable(guest);
+  mock.seen.length = 0;
+  await client.change(guest, digest, { disks: { scsi0: 40 }, cores: 3, newDisk: { storage: 'local-lvm', size: 8 } });
+  assert.deepEqual(mock.seen.filter((item) => item.method !== 'GET').map(({ method, url, body }) => [method, url.split('/').at(-1), body]), [
+    ['PUT', 'resize', new URLSearchParams({ disk: 'scsi0', size: '40G', digest }).toString()],
+    ['POST', 'config', new URLSearchParams({ cores: '3', scsi1: 'local-lvm:8', digest: `${digest}+` }).toString()],
+  ]);
+  const after = await client.editable(guest);
+  assert.deepEqual(after.disks.map(({ id, size }) => [id, size]), [['scsi0', 40], ['scsi1', 8]]);
+
+  // A wrong value stops everything, before the first request.
+  mock.seen.length = 0;
+  await assert.rejects(client.change(guest, after.digest, { disks: { scsi0: 50 }, cores: 0 }), /Cores must be/);
+  assert.equal(mock.seen.some((item) => item.method !== 'GET'), false);
 });

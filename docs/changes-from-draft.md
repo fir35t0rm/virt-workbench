@@ -54,6 +54,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 28 Dec 2026 | Servers the user chose to have remembered stay in the sidebar as disconnected, also after a restart. Expanding one opens its sign-in screen. **Remove from sidebar** forgets a server, its accepted certificate included | Going back to a server took too many steps, and a saved server could not be deleted |
 | 28 Dec 2026 | The app's icon on the welcome screen | User preference |
 | 28 Dec 2026 | After a save, the app says which changes wait for a restart, and that restarting from inside the VM is not enough | Proxmox VE keeps them until the VM is started again, which is easy to miss |
+| 28 Dec 2026 | A container's new disk is included in backups unless the user turns that off | Proxmox VE leaves extra disks out of a container's backups by default, which is easy to miss |
 
 ## Not considered in the draft
 
@@ -75,7 +76,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | --- | --- |
 | Sort the lists | Listings |
 | SPICE consoles | Console viewer selection |
-| Change tags, boot order and disks, and add or remove devices | F6 to F8 |
+| Move and remove disks, change tags and boot order, and add or remove other devices | F6 to F8 |
 | Snapshots | F9, F10 |
 | Backups | F11, F12 |
 | Progress and logs of tasks | F13. The app waits for power actions and shows errors, but not the log |
