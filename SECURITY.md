@@ -40,7 +40,7 @@ Examples of problems in this app:
 - a changed certificate is not noticed
 - a server, guest name, note or console can run code in the app or on your computer
 - a guest's notes can load something from the internet, or open anything without asking
-- a VM gets text from your clipboard, or changes it, although you have not turned on **Share clipboard** for it
+- a VM gets text from your clipboard, or changes it, although you have not turned on **Share clipboard** for it or confirmed **Paste into VM**
 - a screen can do something that the app should not allow
 
 Report these somewhere else:
@@ -58,6 +58,7 @@ Report these somewhere else:
 - The app verifies certificates against its own built-in list of public certificate authorities, not your computer's list. For any other certificate, it relies on you to compare the fingerprint.
 - Anyone with `VM.Audit` on a guest can read its notes in Proxmox VE, and the app shows them on screen. Don't keep passwords there.
 - With **Share clipboard** on, a VM gets the text you last copied each time you go to its console, even if it is a password. Proxmox VE also offers that text to anyone else who has the VM's console open.
+- **Paste into VM** types whatever is on your clipboard. In a command line, text with several lines runs as commands, so the app asks first. It doesn't show you the text, because that could be a password.
 - The app can do anything your Proxmox VE account allows. Use an account with only [the privileges it needs](README.md#permissions), not `root@pam`.
 
 The [Security section of the README](README.md#security) explains how the app protects your sign-in and how to check a certificate.

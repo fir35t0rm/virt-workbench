@@ -112,6 +112,10 @@ export interface MockHost {
   terminals: { vmid: number; node: string; peer: WebSocket; typed: string; sizes: string[] }[];
   /** Keys pressed in consoles, as "vmid:key". */
   keys: string[];
+  /** VMs that take keys by their place on the keyboard, as QEMU does, and whether their Caps Lock is on. */
+  capsLock: Map<number, boolean>;
+  /** Those keys in order: the number of the place, and whether it went down. */
+  places: { vmid: number; place: number; down: boolean; at: number }[];
   /** How many times the mouse has moved or clicked in a VM's screen. */
   pointerEvents: number;
   close(): void;
@@ -354,10 +358,23 @@ function serveScreen(peer: WebSocket, vmid: number, mock: MockHost): void {
         update.writeUInt16BE(1, 2);
         update.writeUInt16BE(width, 8);
         update.writeUInt16BE(height, 10);
-        peer.send(Buffer.concat([update, pixels]));
+        const caps = mock.capsLock.get(vmid);
+        if (caps === undefined) {
+          peer.send(Buffer.concat([update, pixels]));
+        } else {
+          const [places, lights] = [Buffer.alloc(12), Buffer.alloc(13)];
+          places.writeInt32BE(-258, 8);
+          lights.writeInt32BE(-261, 8);
+          lights[12] = caps ? 4 : 0;
+          update.writeUInt16BE(3, 2);
+          peer.send(Buffer.concat([update, pixels, places, lights]));
+        }
       }
       if (data[0] === 6) takeCutText(peer, vmid, mock, data);
       if (data[0] === 5) mock.pointerEvents++;
+      if (data[0] === 255 && data[1] === 0) {
+        mock.places.push({ vmid, place: data.readUInt32BE(8), down: data[3] === 1, at: performance.now() });
+      }
       if (data[0] === 4 && data[1] === 1) keys.push(`${vmid}:${String.fromCharCode(data.readUInt32BE(4))}`);
     }
     step++;
@@ -466,6 +483,8 @@ export async function startMockHost({
     copied: new Map(),
     terminals: [],
     keys: [],
+    capsLock: new Map(),
+    places: [],
     pointerEvents: 0,
     close: () => {
       server.close();

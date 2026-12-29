@@ -35,6 +35,7 @@ import type {
   SignInStep,
 } from '../shared/types.ts';
 import { IDLE_CHOICES, THEMES, type Preferences } from '../shared/preferences.ts';
+import { typingProblem } from '../shared/typing.ts';
 import { formatAddress, parseHostAddress, type HostTarget } from './address.ts';
 import { IdleTimer } from './idle.ts';
 import { portableDataFolder } from './portable.ts';
@@ -98,6 +99,7 @@ interface OpenConsole {
   socket: WebSocket | null;
   /** The login line of a container's terminal, or null for a VNC console. */
   login: string | null;
+  guest: Guest;
   /** Null if it cannot share the clipboard. */
   clipboard: { address: string; guest: Guest; uuid: string } | null;
 }
@@ -224,6 +226,42 @@ async function shareClipboard(id: string, on: boolean): Promise<boolean> {
   }
   if (on !== sharesClipboard(id)) settings.setClipboard(address, guest.vmid, on ? uuid : null);
   return on;
+}
+
+/** Reads the clipboard for typing it in a VM, once. As above, only the user can allow that. */
+async function pasteText(id: string): Promise<string | null> {
+  const guest = consoles.get(id)?.guest;
+  if (!guest || guest.type === 'lxc' || !window) return null;
+  const copied = (await clipboard.readText().catch(() => '')).replace(/\r\n?/g, '\n');
+  const problem = typingProblem(copied);
+  if (problem) {
+    await dialog.showMessageBox(window, {
+      type: 'info',
+      title: app.getName(),
+      message: 'The app can\'t paste this',
+      detail: copied ? `${problem}\n\nTo copy it another way, use Share clipboard in the Guest menu.` : problem,
+      buttons: ['OK'],
+      noLink: true,
+    });
+    return null;
+  }
+  const lines = copied.split('\n').length;
+  if (lines === 1 && sharesClipboard(id)) return copied;
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question',
+    title: app.getName(),
+    message: `Paste into ${guest.vmid} ${guest.name}?`,
+    detail:
+      `The app types the text on this computer's clipboard in the VM, key by key: ${copied.length} ` +
+      `${copied.length === 1 ? 'character' : 'characters'}${lines > 1 ? `, with Enter pressed ${lines === 2 ? 'once' : `${lines - 1} times`}` : ''}. ` +
+      (lines > 1 ? 'In a command line, each Enter runs what was typed before it.' : 'It goes wherever the cursor is in the VM.'),
+    buttons: ['Paste', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  // The console can close while the question is open.
+  return response === 0 && consoles.has(id) ? copied : null;
 }
 
 function connectConsole(id: string): void {
@@ -490,6 +528,7 @@ function registerHandlers(): void {
       url,
       socket: null,
       login: terminal?.login ?? null,
+      guest,
       clipboard: support && { address, guest, uuid: support.uuid },
     });
     return {
@@ -506,6 +545,7 @@ function registerHandlers(): void {
     const copied = await clipboard.readText().catch(() => '');
     return copied.replaceAll('\r\n', '\n') || null;
   });
+  handle('clipboard:paste', (id: string) => pasteText(id));
   handle('clipboard:write', async (id: string, copied: string) => {
     if (!sharesClipboard(id) || typeof copied !== 'string' || copied.length > MOST_COPIED) return;
     const lines = process.platform === 'win32' ? copied.replace(/\r?\n/g, '\r\n') : copied;

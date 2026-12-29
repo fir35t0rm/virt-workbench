@@ -2,6 +2,7 @@ import RFB from '@novnc/novnc';
 import type { ConsoleClipboard } from '../shared/types.ts';
 import { linkClipboard } from './clipboardLink.ts';
 import { ConsoleChannel } from './consoleChannel.ts';
+import { typeText } from './typeText.ts';
 import type { Viewer, ViewerEvents } from './viewer.ts';
 
 /** Shows a virtual machine's screen with noVNC. */
@@ -61,6 +62,7 @@ export function openVnc(
     },
     setPreview: show,
     sendCtrlAltDel: () => rfb.sendCtrlAltDel(),
-    shareClipboard: link ? link.share : undefined,
+    typeText: (text, onProgress, signal) => typeText(rfb, text, onProgress, signal),
+    ...(link && { shareClipboard: link.share, copy: link.copy }),
   };
 }

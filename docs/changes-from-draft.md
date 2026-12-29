@@ -61,6 +61,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 28 Dec 2026 | A warning that names the disks a backup leaves out | Proxmox VE leaves out a container's extra disks unless told otherwise, and says so only in the log |
 | 29 Dec 2026 | Clipboard sharing with VMs, for text. The user turns it on for each VM, and the app asks first. A VM gets the text only when the user goes to its console | VMware Workstation Pro shares it in the same way, but has it on from the start. The draft wants it off until the user turns it on |
 | 29 Dec 2026 | The clipboard choice belongs to the VM's own UUID, not just its number | Proxmox VE can give the number of a deleted VM to a new one, which should not get the clipboard |
+| 29 Dec 2026 | **Paste into VM** types the text on the clipboard as key presses, and **Copy from VM** copies what is selected there | Sharing the clipboard needs a desktop and an agent in the VM. Typing also works with a text login |
 
 ## Not considered in the draft
 

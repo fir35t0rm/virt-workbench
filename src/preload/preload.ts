@@ -57,6 +57,7 @@ const api: AppApi = {
   shareClipboard: (id, on) => ipcRenderer.invoke('clipboard:share', id, on),
   readClipboard: (id) => ipcRenderer.invoke('clipboard:read', id),
   writeClipboard: (id, text) => ipcRenderer.invoke('clipboard:write', id, text),
+  pasteText: (id) => ipcRenderer.invoke('clipboard:paste', id),
   onConsoleEvent: (listener) => subscribe('console:event', listener),
   onSessionEnded: (listener) => subscribe('session:ended', listener),
 };

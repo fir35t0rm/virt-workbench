@@ -9,6 +9,20 @@ import { hasPrivilege } from '../src/main/permissions.ts';
 import { portableDataFolder } from '../src/main/portable.ts';
 import { Settings } from '../src/main/settings.ts';
 import { inputFrame, readLoginReply, resizeFrame } from '../src/main/terminal.ts';
+import { keyFor, MOST_TYPED, typingProblem } from '../src/shared/typing.ts';
+
+test('can type everything on a US keyboard, and says what it cannot', () => {
+  for (let code = 0x20; code < 0x7f; code++) {
+    const char = String.fromCharCode(code);
+    assert.equal(keyFor(char)?.keysym, code, char);
+  }
+  assert.equal(typingProblem('x'.repeat(MOST_TYPED)), '');
+  assert.match(typingProblem('x'.repeat(MOST_TYPED + 1)), /5,001 characters/);
+  assert.match(typingProblem(''), /no text/);
+  assert.match(typingProblem('say \u201chi\u201d'), /can't type: "\u201c" \(U\+201C\)/);
+  assert.match(typingProblem('a\u00a0b'), /can't type: U\+00A0\.$/);
+  assert.match(typingProblem('\x1b[A'), /can't type: U\+001B\.$/);
+});
 
 test('reads host addresses in the forms people paste', () => {
   const cases: [string, string, number][] = [

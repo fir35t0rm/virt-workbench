@@ -12,7 +12,9 @@ export interface ConsoleHandle {
   /** Missing for containers, which have no use for it. */
   sendCtrlAltDel?: () => void;
   /** Missing for containers, and for VMs that are not set up for it. */
-  clipboard?: { shared: boolean; share: (on: boolean) => void };
+  clipboard?: { shared: boolean; share: (on: boolean) => void; copy: () => void };
+  /** Types the text on this PC's clipboard. Missing for containers, and while it types. */
+  paste?: () => void;
 }
 
 interface Props {
@@ -52,6 +54,13 @@ export function ConsoleView({
   /** The console's id, and whether it shares the clipboard. Null if it can't. */
   const [clipboard, setClipboard] = useState<{ id: string; shared: boolean } | null>(null);
   const [tooLong, setTooLong] = useState(false);
+  const [consoleId, setConsoleId] = useState('');
+  /** How much of a text has been typed in the VM, in percent. Null when nothing is being pasted. */
+  const [typed, setTyped] = useState<number | null>(null);
+  const typing = typed !== null;
+  const paste = useRef<AbortController | null>(null);
+  /** What came of copying from the VM. Shown for a moment. */
+  const [copied, setCopied] = useState('');
   /** Whether to take the keyboard on connecting. Never true for a tab in the background. */
   const wantsFocus = useRef(false);
   const { server, vmid } = guest;
@@ -78,7 +87,42 @@ export function ConsoleView({
   // Before the browser lays out the page, so that a terminal can keep the size it had.
   useLayoutEffect(() => viewer.current?.setPreview(preview), [preview]);
 
+  async function pasteText() {
+    const text = await window.api.pasteText(consoleId);
+    const target = viewer.current;
+    if (text === null || !target?.typeText) return target?.focus();
+    const stop = new AbortController();
+    paste.current = stop;
+    setTyped(0);
+    await target.typeText(text, (percent) => !stop.signal.aborted && setTyped(percent), stop.signal);
+    if (paste.current === stop) setTyped(null);
+  }
+
+  // The user's own keys would mix with the typed ones, so the screen takes none until this ends.
+  const wasTyping = useRef(false);
+  useEffect(() => {
+    if (wasTyping.current && !typing && active && !preview) viewer.current?.focus();
+    wasTyping.current = typing;
+  }, [typing]);
+  // Otherwise the rest of the text would be lost without a word.
+  useEffect(() => {
+    if (preview || state !== 'connected') paste.current?.abort();
+  }, [preview, state]);
+
+  async function copy() {
+    viewer.current?.focus();
+    setCopied('');
+    const came = await viewer.current?.copy?.();
+    if (came !== undefined) setCopied(came ? 'Copied from the VM' : 'The VM sent no text. Select some in it first');
+  }
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(''), 4000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
   function sendCtrlAltDel() {
+    paste.current?.abort();
     viewer.current?.sendCtrlAltDel?.();
     viewer.current?.focus();
   }
@@ -102,13 +146,18 @@ export function ConsoleView({
         ? {}
         : {
             sendCtrlAltDel,
+            ...(!typing && { paste: () => void pasteText() }),
             ...(clipboard && {
-              clipboard: { shared: clipboard.shared, share: (on) => void share(clipboard.id, on) },
+              clipboard: {
+                shared: clipboard.shared,
+                share: (on) => void share(clipboard.id, on),
+                copy: () => void copy(),
+              },
             }),
           },
     );
     return () => onHandle(key, undefined);
-  }, [state, preview, key, isTerminal, clipboard, onHandle]);
+  }, [state, preview, key, isTerminal, clipboard, consoleId, typing, onHandle]);
 
   // The console drops while a guest reboots. Reconnect once the guest is back.
   const wasBusy = useRef(false);
@@ -123,6 +172,8 @@ export function ConsoleView({
     setReason('');
     setClipboard(null);
     setTooLong(false);
+    setTyped(null);
+    setCopied('');
 
     const events: ViewerEvents = {
       onConnect: () => {
@@ -152,6 +203,7 @@ export function ConsoleView({
         return;
       }
       const { id, password, clipboard: support } = result.value;
+      setConsoleId(id);
       setClipboard(support && { id, shared: support.shared });
       viewer.current =
         password === null
@@ -169,6 +221,7 @@ export function ConsoleView({
 
     return () => {
       mounted = false;
+      paste.current?.abort();
       viewer.current?.close();
       viewer.current = null;
     };
@@ -184,10 +237,17 @@ export function ConsoleView({
           {state === 'connecting' ? 'Connecting…' : state === 'connected' ? 'Connected' : 'Closed'}
           {preview && ', view only'}
         </span>
-        {state === 'connected' && clipboard?.shared && (
-          <span className="muted" role="status">
-            {tooLong ? 'The copied text is too long to share' : 'Clipboard shared'}
+        {state === 'connected' && (typing || clipboard?.shared) && (
+          <span className="muted" role="status" aria-live={typing ? 'off' : 'polite'}>
+            {typing
+              ? `Pasting… ${typed}%`
+              : copied || (tooLong ? 'The copied text is too long to share' : 'Clipboard shared')}
           </span>
+        )}
+        {typing && (
+          <button type="button" onClick={() => paste.current?.abort()}>
+            Stop pasting
+          </button>
         )}
         {preview && (
           <button type="button" className="primary" onClick={onShowConsole}>
@@ -216,7 +276,7 @@ export function ConsoleView({
         </div>
       )}
       {/* `inert` keeps the keyboard and mouse away from everything inside. */}
-      <div className="screen" ref={screen} hidden={state === 'closed'} inert={preview} />
+      <div className="screen" ref={screen} hidden={state === 'closed'} inert={preview || typing} />
     </section>
   );
 }

@@ -21,13 +21,15 @@ export interface RunningApp {
   /** Stands in for the question about a link and for the browser. Gives what was asked and opened. */
   catchLinks(answer: 'Open' | 'Cancel'): Promise<() => Promise<{ asked: string[]; opened: string[] }>>;
   /**
-   * Stands in for this PC's clipboard and for the question about sharing it, so that tests never
-   * touch the real one. `answers` gives the answer to each question in turn.
+   * Stands in for this PC's clipboard and for the questions about it, so that tests never touch the
+   * real one. `answers` gives the answer to each question in turn.
    */
-  catchClipboard(...answers: ('Share' | 'Cancel')[]): Promise<{
+  catchClipboard(...answers: ('Share' | 'Paste' | 'Cancel')[]): Promise<{
     copy(text: string): Promise<void>;
     text(): Promise<string>;
     asked(): Promise<string[]>;
+    /** The smaller text of the last question. */
+    detail(): Promise<string>;
   }>;
   minimize(): Promise<void>;
   isMinimized(): Promise<boolean>;
@@ -124,13 +126,15 @@ export async function startApp(
       }, answer);
       return () => links.jsonValue();
     };
-    const catchClipboard = async (...answers: ('Share' | 'Cancel')[]) => {
+    const catchClipboard = async (...answers: ('Share' | 'Paste' | 'Cancel')[]) => {
       const stand = await app.evaluateHandle(({ clipboard, dialog }, choices) => {
-        const state = { text: '', asked: [] as string[] };
+        const state = { text: '', asked: [] as string[], detail: '' };
         clipboard.readText = async () => state.text;
         clipboard.writeText = async (text) => void (state.text = text);
-        dialog.showMessageBox = (async (_window: unknown, { message, buttons }: Electron.MessageBoxOptions) => {
+        dialog.showMessageBox = (async (_window: unknown, { message, detail, buttons }: Electron.MessageBoxOptions) => {
           state.asked.push(message);
+          state.detail = detail!;
+          if (buttons!.length === 1) return { response: 0, checkboxChecked: false };
           return { response: buttons!.indexOf(choices.shift() ?? 'Cancel'), checkboxChecked: false };
         }) as typeof dialog.showMessageBox;
         return state;
@@ -139,6 +143,7 @@ export async function startApp(
         copy: (text: string) => stand.evaluate((state, copied) => void (state.text = copied), text),
         text: () => stand.evaluate((state) => state.text),
         asked: () => stand.evaluate((state) => state.asked),
+        detail: () => stand.evaluate((state) => state.detail),
       };
     };
     const minimize = () =>

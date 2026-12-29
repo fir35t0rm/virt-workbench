@@ -10,6 +10,10 @@ export interface Viewer {
   sendCtrlAltDel?(): void;
   /** Missing if the guest is not set up to share its clipboard with this kind of console. */
   shareClipboard?(on: boolean): void;
+  /** Copies what is selected in the guest. Gives whether a text came. Missing as above. */
+  copy?(): Promise<boolean>;
+  /** Types a text as key presses. Missing for terminals. */
+  typeText?(text: string, onProgress: (percent: number) => void, signal: AbortSignal): Promise<void>;
 }
 
 export interface ViewerEvents {

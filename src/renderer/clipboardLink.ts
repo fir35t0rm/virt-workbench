@@ -6,9 +6,13 @@ const MOST_BYTES = 512 * 1024;
 /** Text copied in the VM just before the user left its console can arrive this much later. */
 const LATE_MS = 1000;
 const RETRY_MS = 250;
+/** How long to wait for the VM's text after pressing the keys that copy it. */
+const COPY_MS = 2000;
 
 export interface ClipboardLink {
   share(on: boolean): void;
+  /** Copies what is selected in the VM. Gives whether a text came. The console must have the focus. */
+  copy(): Promise<boolean>;
   close(): void;
 }
 
@@ -58,6 +62,7 @@ export function linkClipboard(
   let known: string | null = null;
   let leftAt = -Infinity;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let onCopied: (() => void) | undefined;
   const inUse = () => on && open && document.hasFocus() && container.contains(document.activeElement);
 
   async function offer(): Promise<void> {
@@ -89,7 +94,7 @@ export function linkClipboard(
     if (!on || !text || (!inUse() && performance.now() - leftAt > LATE_MS)) return;
     known = text;
     onTooLong(false);
-    void window.api.writeClipboard(id, text);
+    void window.api.writeClipboard(id, text).then(() => onCopied?.());
   });
 
   return {
@@ -101,6 +106,19 @@ export function linkClipboard(
       if (on) void offer();
       // The VM may not have asked for the last text yet, and now it must not get it.
       else rfb.clipboardPasteFrom('');
+    },
+    copy: async () => {
+      // First, so that this PC's text can't replace the copied one.
+      await offer();
+      const copied = new Promise<boolean>((resolve) => {
+        onCopied = () => resolve(true);
+        setTimeout(() => resolve(false), COPY_MS);
+      });
+      // Ctrl+C would stop the program that runs in a terminal. This copies in most places too.
+      rfb.sendKey(0xffe3, 'ControlLeft', true);
+      rfb.sendKey(0xff63, 'Insert');
+      rfb.sendKey(0xffe3, 'ControlLeft', false);
+      return copied;
     },
     close: () => {
       open = false;

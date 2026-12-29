@@ -444,6 +444,23 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           checked: activeConsole?.clipboard?.shared === true,
           onSelect: () => activeConsole?.clipboard?.share(!activeConsole.clipboard.shared),
         },
+        {
+          label: 'Copy from VM',
+          problem:
+            noConsole || clipboardProblem || (activeConsole?.clipboard?.shared ? '' : 'Turn on Share clipboard first.'),
+          onSelect: () => activeConsole?.clipboard?.copy(),
+        },
+        {
+          label: 'Paste into VM',
+          problem:
+            noConsole ||
+            (active?.type === 'lxc'
+              ? 'In a container, paste with Ctrl+Shift+V.'
+              : activeConsole?.paste
+                ? ''
+                : 'The app is still pasting.'),
+          onSelect: () => activeConsole?.paste?.(),
+        },
         snapshotsItem(active),
         backupsItem(active),
         settingsItem(active),

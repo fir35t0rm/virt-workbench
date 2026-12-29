@@ -234,6 +234,11 @@ export interface AppApi {
   readClipboard(id: string): Promise<string | null>;
   /** Puts text from the VM on this PC's clipboard, if this console shares it. */
   writeClipboard(id: string, text: string): Promise<void>;
+  /**
+   * The text on this PC's clipboard, to type in a VM. Asks the user first, unless the VM shares the
+   * clipboard and the text is a single line. Null if there is nothing to type.
+   */
+  pasteText(id: string): Promise<string | null>;
   onConsoleEvent(listener: (event: ConsoleEvent) => void): () => void;
   onSessionEnded(listener: (ended: SessionEnded) => void): () => void;
 }

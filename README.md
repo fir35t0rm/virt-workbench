@@ -194,7 +194,16 @@ Containers open as a text terminal:
 
 ### Copy and paste with a VM
 
-This works for text only, and it is off until you turn it on. The VM needs a graphical desktop, so it doesn't work with a server that shows only a text login. Set the VM up once:
+There are two ways, both for text only.
+
+**Paste into VM**, in the **Guest** menu, types the text on your clipboard into the VM, key by key. It needs nothing in the VM, so it also works with a text login. Click where the text should go first. The app asks before it types.
+
+- It can type up to 5,000 characters, at about 30 a second. **Stop pasting** ends it early.
+- It types what a US keyboard can, so the VM must use a US keyboard layout. The app tells you if the text has other characters, such as curly quotes or accented letters.
+- In a command line, each new line in the text runs a command, as if you pressed Enter.
+- An editor that indents or closes brackets by itself does that with typed text too.
+
+**Share clipboard** copies in both directions, but you need to set the VM up. It is off until you turn it on. The VM needs a graphical desktop, so it doesn't work with a server that shows only a text login. Set the VM up once:
 
 1. Install the SPICE agent in the VM. On Debian and Ubuntu, run `sudo apt install spice-vdagent`. On Windows, install the [SPICE guest tools](https://www.spice-space.org/download.html).
 2. In the app, right-click the VM and select **Settings**, then **Display**. Tick **Let consoles share their clipboard with this VM** and save.
@@ -204,6 +213,10 @@ This works for text only, and it is off until you turn it on. The VM needs a gra
 After that, the VM gets the text you last copied when you go to its console. Text that you copy in the VM goes to your computer. "Clipboard shared" shows above the screen while this is on.
 
 **Only turn this on for a VM you trust.** The VM gets whatever text you last copied, even if it is a password. Anyone else who has the VM's console open at the same time can get it too.
+
+To copy without using the VM's own keys or menus, select the text in the VM, then **Guest > Copy from VM**. This presses Ctrl+Insert in the VM, which most programs treat as copy. In a terminal, unlike Ctrl+C, it doesn't stop the program that is running. If no text arrives, use the program's own copy command.
+
+While the clipboard is shared, **Paste into VM** asks only when the text has more than one line.
 
 The app remembers your choice for each VM. To stop sharing, select **Guest > Share clipboard** again. The app doesn't share texts over 512 KB, and tells you when that happens.
 
@@ -277,7 +290,7 @@ Avoid using `root@pam` for everyday work.
 
 - Passwords, codes and sign-in tickets are never saved to disk.
 - The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember this server and my user name**. It also saves which VMs you share your clipboard with. **Remove from sidebar** deletes everything it has saved about that server.
-- A VM can't reach your computer's clipboard until you turn on **Share clipboard** for it and confirm. It then gets text only when you go to its console.
+- A VM can't reach your computer's clipboard until you turn on **Share clipboard** for it and confirm. It then gets text only when you go to its console. **Paste into VM** sends the text once, after you confirm.
 - It sends nothing to a server until it has verified the certificate or you have accepted its fingerprint. It warns you if an accepted certificate changes later.
 - It verifies certificates against its own built-in list of public certificate authorities, not your computer's list. If your organisation runs its own authority, you will be asked to check the fingerprint, even if your web browser accepts the certificate.
 
