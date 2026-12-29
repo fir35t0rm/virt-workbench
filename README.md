@@ -223,20 +223,26 @@ Run these commands as root on a Proxmox VE node. **Change everything in <a href=
 | <a href="#example-roles"><i>local-lvm</i></a> | The storage for the guest's disks |
 | <a href="#example-roles"><i>vmbr0</i></a> | The bridge for the guest's network |
 
-To let the user work with a guest, but not change its settings:
+To let the user work with a guest, but not change its settings, make the role and then give it to them:
+
+```bash
+pveum role add VirtWorkbenchUser -privs "VM.Audit VM.Console VM.PowerMgmt"
+```
 
 <pre>
-pveum role add VirtWorkbenchUser -privs "VM.Audit VM.Console VM.PowerMgmt"
 pveum acl modify /vms/<a href="#example-roles"><i>101</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchUser
 </pre>
 
 To let them change a guest's settings too:
 
-<pre>
+```bash
 pveum role add VirtWorkbenchEdit -privs "VM.Audit VM.Console VM.PowerMgmt VM.Config.Memory VM.Config.CPU VM.Config.Disk VM.Config.CDROM VM.Config.Network VM.Config.HWType VM.Config.Options"
 pveum role add VirtWorkbenchISO -privs "Datastore.Audit"
 pveum role add VirtWorkbenchDisk -privs "Datastore.AllocateSpace"
 pveum role add VirtWorkbenchNet -privs "SDN.Use"
+```
+
+<pre>
 pveum acl modify /vms/<a href="#example-roles"><i>102</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchEdit
 pveum acl modify /storage/<a href="#example-roles"><i>local</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchISO
 pveum acl modify /storage/<a href="#example-roles"><i>local-lvm</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchDisk
