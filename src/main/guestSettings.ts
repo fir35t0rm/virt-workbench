@@ -1,4 +1,4 @@
-import { VM_SYSTEMS } from '../shared/edit.ts';
+import { VM_SYSTEMS, type BootDevice } from '../shared/edit.ts';
 import type { DeviceKind, Guest, GuestSettings, Setting } from '../shared/types.ts';
 
 /** One line of a guest's configuration, from GET {guest}/pending. */
@@ -163,7 +163,32 @@ export function labelDevice(type: Guest['type'], key: string, raw: string): stri
   return device(type, key, raw)?.label ?? key;
 }
 
+/** What a virtual machine can start from, and the order in which it tries. */
+export function readBoot(config: Config): { order: string[]; devices: BootDevice[] } {
+  const keys = [...config.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const drives = keys.filter((key) => /^(ide|sata|scsi|virtio)\d+$/.test(key));
+  const isDisc = (key: string) => parse(config.get(key)!).options.get('media') === 'cdrom';
+  const disks = drives.filter((key) => !isDisc(key));
+  // Nothing can start from a cloud-init drive.
+  const discs = drives.filter((key) => isDisc(key) && !config.get(key)!.includes('cloudinit'));
+  const adapters = keys.filter((key) => /^net\d+$/.test(key));
+
+  const { first, options } = parse(config.get('boot') ?? '');
+  const listed = options.get('order')?.split(';');
+  // The older way names kinds of devices: c for one disk, d for CD/DVD drives and n for the network.
+  const kinds = options.get('legacy') ?? (first || 'cdn');
+  const disk = config.get('bootdisk') ?? disks[0];
+  const older: Record<string, string[]> = { c: disk ? [disk] : [], d: discs, n: adapters };
+  const order = [...new Set(listed ?? [...kinds].flatMap((kind) => older[kind] ?? []))].filter((key) => config.has(key));
+
+  // USB and PCI devices are offered only if someone has put them in the order already.
+  const all = new Set([...disks, ...discs, ...adapters, ...order]);
+  return { order, devices: [...all].map((id) => ({ id, label: labelDevice('qemu', id, config.get(id)!) })) };
+}
+
 const OPTION_LABELS: Record<string, string> = {
+  boot: 'Boot order',
+  tags: 'Tags',
   memory: 'Memory',
   balloon: 'Memory',
   cores: 'Processors',
@@ -238,6 +263,8 @@ function describeOptions(type: Guest['type'], config: Config): Described[] {
   if (type === 'qemu') {
     add('bios', 'Firmware', config.get('bios') === 'ovmf' ? 'UEFI' : 'BIOS');
     add('machine', 'Machine', config.get('machine') ?? '');
+    const { order, devices } = readBoot(config);
+    add('boot', 'Boot order', order.map((id) => devices.find((item) => item.id === id)!.label).join(', '));
     add('agent', 'Guest agent', isOn(parse(config.get('agent') ?? '').first || parse(config.get('agent') ?? '').options.get('enabled')) ? 'On' : 'Off');
   } else {
     add('hostname', 'Host name', config.get('hostname') ?? '');

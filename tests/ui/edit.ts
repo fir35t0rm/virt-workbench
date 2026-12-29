@@ -54,6 +54,56 @@ test('changes a VM that is off, and shows the new values', async () => {
   assert.deepEqual(saves().map((form) => [...form.keys()].sort()), [['cores', 'digest', 'memory', 'name']]);
 });
 
+test('changes tags, and says so when the server keeps one to itself', async () => {
+  mock.lockedTags.add('prod');
+  await openFromSidebar(104);
+  await section('options').click();
+  await field('tags').fill('Web, prod');
+  await save().click();
+  await dialog().getByRole('alert').getByText("modifying tag 'prod'").waitFor();
+  assert.equal(await field('tags').inputValue(), 'Web, prod');
+  await field('tags').fill('Web  lab');
+  await running.picture('edit-tags');
+  await save().click();
+  await closed();
+  assert.equal(saves().at(-1)!.get('tags'), 'Web;lab');
+  await guest(104).locator('.tags').getByText('web').waitFor();
+  assert.deepEqual(await guest(104).locator('.tags span').allTextContents(), ['lab', 'web']);
+  await openFromSidebar(104);
+  await section('options').click();
+  await field('tags').fill('');
+  await save().click();
+  await closed();
+  assert.equal(saves().at(-1)!.get('delete'), 'tags');
+  await guest(104).locator('.tags').waitFor({ state: 'detached' });
+});
+
+test('changes the boot order with the mouse or the keyboard', async () => {
+  const rows = () => dialog().locator('[data-boot]').evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.boot));
+  const ticked = () => dialog().locator('[data-boot]:has(:checked)').count();
+  await openFromSidebar(101);
+  await section('boot').click();
+  assert.deepEqual([await rows(), await ticked()], [['scsi0', 'ide2', 'net0'], 3]);
+  await dialog().getByRole('button', { name: 'Move CD/DVD (IDE 2) up' }).click();
+  await dialog().getByRole('checkbox', { name: 'Network adapter 0' }).uncheck();
+  assert.deepEqual([await rows(), await ticked()], [['ide2', 'scsi0', 'net0'], 2]);
+  await running.picture('edit-boot');
+  // The button keeps the focus while its row moves, so it can be pressed again.
+  await dialog().getByRole('checkbox', { name: 'Network adapter 0' }).press('Space');
+  await dialog().getByRole('button', { name: 'Move Network adapter 0 up' }).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await rows(), ['net0', 'ide2', 'scsi0']);
+  assert.match((await section('boot').textContent()) ?? '', /changed.*Network adapter 0/);
+  await save().click();
+  await closed();
+  assert.equal(saves().at(-1)!.get('boot'), 'order=net0;ide2;scsi0');
+  await page.getByText(/next starts: Boot order\./).waitFor();
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  mock.settings.get(101)!.splice(mock.settings.get(101)!.findIndex((item) => item.key === 'boot'), 1);
+});
+
 test('Cancel and Escape send nothing', async () => {
   mock.seen.length = 0;
   await openFromSidebar(104);
@@ -276,7 +326,7 @@ test('detaches a disk, attaches it again, then deletes it', async () => {
   mock.seen.length = 0;
   await openFromSidebar(104);
   await section('scsi0').click();
-  await dialog().getByText("The VM starts from this disk, so it can't be detached here.").waitFor();
+  await dialog().getByText('This disk is in the boot order').waitFor();
   assert.equal(await dialog().getByRole('button', { name: 'Detach this disk' }).count(), 0);
 
   await section('scsi1').click();

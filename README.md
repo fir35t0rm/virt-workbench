@@ -155,14 +155,17 @@ To add another server, choose **File > Connect to server**.
 ### Work with guests
 
 - **Open a console:** select a running guest in the sidebar. Each guest opens in its own tab.
-- **Find a guest:** type part of its name or ID in the box at the top of the sidebar. Press Esc to clear it.
+- **Find a guest:** type part of its name, ID or a tag in the box at the top of the sidebar. Press Esc to clear it.
+- **Sort the guests:** choose ID, name, status or type at the top of the sidebar. The app remembers your choice.
 - **Resize the sidebar:** drag its edge. Double-click the edge to go back to the normal width.
 - **Start, shut down, stop or reboot:** right-click the guest in the sidebar. For the guest in the open tab, you can also use the toolbar or the **Guest** menu. **Shut down** asks the guest to close cleanly. **Stop** cuts the power, so unsaved work may be lost.
 - **See a guest's settings:** select a guest that is off, and its tab shows them. For a running guest, select **Show or hide console view** in the toolbar, or **View > Console view**. You see its settings beside a dimmed picture of its screen, which ignores your keyboard and mouse. Select **Show console** to go back.
-- **Change a guest's settings:** right-click the guest and select **Settings**, or select **Change settings** beside its devices. You can change its memory, processors, network, options and notes. You can also change a VM's CD/DVD image, and a container's swap, IP addresses, host name and DNS. Nothing is sent until you select **Save**. Some changes to a running guest wait until it next starts, and the app says which. Others apply at once, such as a running container's memory and addresses.
+- **Change a guest's settings:** right-click the guest and select **Settings**, or select **Change settings** beside its devices. You can change its memory, processors, network, tags, options and notes. You can also change a VM's CD/DVD image and boot order, and a container's swap, IP addresses, host name and DNS. Nothing is sent until you select **Save**. Some changes to a running guest wait until it next starts, and the app says which. Others apply at once, such as a running container's memory and addresses.
+- **Start a VM from a CD image:** open **Settings** and choose the image under the CD/DVD drive. Then open **Boot order**, tick the drive and move it to the top. The new order counts from when the VM next starts. Shut it down and start it, because restarting from inside the VM is not enough.
+- **Tag a guest:** open **Settings**, then **Options**, and enter tags separated by spaces. They show in the sidebar. An administrator can limit which tags you may use.
 - **Enlarge a disk:** open **Settings**, select the disk and enter its new size. A disk can't be made smaller again. A container can use the new space straight away. For a VM, also enlarge the partition in its own operating system.
 - **Add a disk:** open **Settings** and select **Add disk**. Choose a storage and a size. For a container, also enter the folder where the disk appears. Backups include a container's new disk unless you untick that.
-- **Remove a disk:** this takes two steps. In **Settings**, select the disk and then **Detach this disk**. The guest loses it, but its data stays on the storage as an unused disk. From there, you can select **Attach it again**, or **Delete it for good**. The app asks you to confirm both detaching and deleting. Only a backup can bring back a deleted disk. The app doesn't detach the disk that a guest starts from, and disks can't be moved to another storage yet.
+- **Remove a disk:** this takes two steps. In **Settings**, select the disk and then **Detach this disk**. The guest loses it, but its data stays on the storage as an unused disk. From there, you can select **Attach it again**, or **Delete it for good**. The app asks you to confirm both detaching and deleting. Only a backup can bring back a deleted disk. The app doesn't detach a container's root disk, or a VM's disk while it is in the boot order. And disks can't be moved to another storage yet.
 - **Read a guest's notes:** they are below its devices, with their Markdown or HTML layout. Pictures from the internet are not loaded, so you see their description instead. A link shows its full address and asks before it opens in your browser.
 - **Take a snapshot:** right-click the guest and select **Snapshots**, or use the camera button in the toolbar. Then select **Take snapshot**. For a running VM, you can include its memory, so that reverting carries on from that moment.
 - **Revert to a snapshot:** open **Snapshots**, select one and then **Revert to this**. The guest's disks and settings go back, and everything since then is lost. Only its notes stay as they are. A running guest is cut off without shutting down. If the snapshot has no memory, choose whether the guest starts again afterwards.
@@ -257,7 +260,7 @@ To change a guest's settings, it also needs the ones for the parts you want to c
 | --- | --- |
 | `VM.Config.Memory` | Memory, and a container's swap |
 | `VM.Config.CPU` | Processors |
-| `VM.Config.Disk` | Disks. To add, enlarge or delete one, it also needs `Datastore.AllocateSpace` on their storage |
+| `VM.Config.Disk` | Disks, and a VM's boot order. To add, enlarge or delete one, it also needs `Datastore.AllocateSpace` on their storage |
 | `VM.Config.CDROM` | A VM's CD/DVD image. To see ISO images, it also needs `Datastore.Audit` on their storage |
 | `VM.Config.Network` | Network adapters, and a container's host name and DNS. For an adapter, it also needs `SDN.Use` on the bridge, such as `/sdn/zones/localnetwork/vmbr0` |
 | `VM.Config.HWType` | A VM's display, which has the setting for copy and paste. In Proxmox VE, it also covers other hardware options, such as the machine type |

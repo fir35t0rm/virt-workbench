@@ -13,7 +13,7 @@ import {
   type UnusedDisk,
 } from '../shared/edit.ts';
 import type { Guest } from '../shared/types.ts';
-import { isOn, labelDevice, parse } from './guestSettings.ts';
+import { isOn, labelDevice, parse, readBoot } from './guestSettings.ts';
 
 /** GET {guest}/config: the values after a restart, and the digest of the configuration. */
 export type ConfigReply = Record<string, unknown>;
@@ -21,6 +21,8 @@ export type ConfigReply = Record<string, unknown>;
 const MIN_MEMORY = 16;
 const MAX_NOTES = 8192;
 const HOST_NAME = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i;
+/** As Proxmox VE has it. */
+const TAG = /^[a-z0-9_][a-z0-9_.+-]*$/i;
 const BRIDGE = /^[a-z][\w.-]*$/i;
 /** A file on a storage. No commas, because they separate options. */
 export const ISO_IMAGE = /^[a-z][\w.-]*:iso\/[^,\p{Cc}]+$/iu;
@@ -66,14 +68,6 @@ function clipboardOf(config: ConfigReply): boolean | null {
   return options.get('clipboard') === 'vnc';
 }
 
-/** The names of the disks a virtual machine starts from. */
-function startsFrom(config: ConfigReply): string[] {
-  const order = parse(text(config, 'boot')).options.get('order');
-  if (order !== undefined) return order.split(';');
-  // Without an order, the host takes this one, or else the first.
-  return [text(config, 'bootdisk') || 'first'];
-}
-
 const volumeOf = (value: string): string => {
   const { first, options } = parse(value);
   return first || (options.get('file') ?? options.get('volume') ?? '');
@@ -101,8 +95,8 @@ export function readEditable(type: Guest['type'], config: ConfigReply): Editable
   const least = Number(config.balloon ?? 0);
   const keys = Object.keys(config).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   const disks = keys.flatMap((id) => diskOf(type, id, text(config, id)) ?? []);
-  const starting = container ? ['rootfs'] : startsFrom(config);
-  if (starting[0] === 'first') starting[0] = disks[0]?.id ?? '';
+  const boot = container ? null : readBoot(new Map(keys.map((key) => [key, text(config, key)])));
+  const starting = boot?.order ?? ['rootfs'];
   const used = new Set(keys.filter((id) => !/^unused\d+$/.test(id)).map((id) => volumeOf(text(config, id))));
   return {
     type,
@@ -146,7 +140,10 @@ export function readEditable(type: Guest['type'], config: ConfigReply): Editable
         }),
       };
     }),
+    bootDevices: boot?.devices ?? [],
+    bootOrder: boot?.order ?? null,
     name: text(config, container ? 'hostname' : 'name'),
+    tags: text(config, 'tags').split(/[;, ]+/).filter(Boolean).join(' '),
     system: container ? null : text(config, 'ostype') || 'other',
     startAtBoot: isOn(text(config, 'onboot')),
     guestAgent: container ? null : agentIsOn(text(config, 'agent')),
@@ -291,7 +288,7 @@ export function buildChange(
   const form: Record<string, string> = {};
   const removed: string[] = [];
   // A part that this kind of guest does not have is null.
-  for (const key of ['swap', 'sockets', 'system', 'guestAgent', 'clipboard', 'dnsServers', 'searchDomains'] as const) {
+  for (const key of ['swap', 'sockets', 'system', 'guestAgent', 'clipboard', 'bootOrder', 'dnsServers', 'searchDomains'] as const) {
     if (change[key] !== undefined && now[key] === null) throw new Error('This guest has no such setting.');
   }
   if (change.leastMemory !== undefined && type === 'lxc') throw new Error('This guest has no such setting.');
@@ -347,7 +344,10 @@ export function buildChange(
   }
   for (const [id, volume] of Object.entries(change.detach ?? {})) {
     const disk = sameDisk(now.disks, id, volume);
-    if (disk.starts) throw new Error(`The guest starts from "${disk.label}", so it can't be detached here.`);
+    if (disk.starts) {
+      const advice = type === 'lxc' ? '' : ' Take it out of the boot order and save first.';
+      throw new Error(`The guest starts from "${disk.label}", so it can't be detached.${advice}`);
+    }
     removed.push(id);
   }
   for (const [id, volume] of Object.entries(change.destroy ?? {})) {
@@ -380,6 +380,16 @@ export function buildChange(
       value = withAddresses(value, adapter.addresses, addresses);
     }
     if (value !== before) form[id] = value;
+  }
+
+  if (change.bootOrder && change.bootOrder.join() !== now.bootOrder?.join()) {
+    const order = change.bootOrder;
+    if (order.length === 0) throw new Error('Choose at least one device to start from.');
+    const known = order.every((id) => now.bootDevices.some((device) => device.id === id));
+    if (!known || new Set(order).size < order.length || order.some((id) => change.detach?.[id] !== undefined)) {
+      throw new Error('A device in the boot order is no longer there. Close this window and open it again.');
+    }
+    form.boot = `order=${order.join(';')}`;
   }
 
   if (change.name !== undefined && change.name !== now.name) {
@@ -422,6 +432,15 @@ export function buildChange(
     const list = checkedList(String(value), isRight, problem);
     if (list) form[key] = list;
     else if (before) removed.push(key);
+  }
+  if (change.tags !== undefined && change.tags !== now.tags) {
+    const tags = checkedList(
+      change.tags,
+      (part) => TAG.test(part),
+      'A tag can have letters, numbers, and the signs _ - + . only. It must start with a letter, a number or _.',
+    ).replaceAll(' ', ';');
+    if (tags && tags !== now.tags.replaceAll(' ', ';')) form.tags = tags;
+    else if (!tags && now.tags) removed.push('tags');
   }
   if (change.notes !== undefined && change.notes !== now.notes) {
     if (change.notes.length > MAX_NOTES) {

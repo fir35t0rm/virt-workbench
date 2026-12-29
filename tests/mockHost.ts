@@ -106,6 +106,8 @@ export interface MockHost {
   screens: { vmid: number; node: string; peer: WebSocket }[];
   /** What each VM has got from the viewers' clipboards. */
   pasted: { vmid: number; text: string }[];
+  /** Tags that only an administrator may give or take. */
+  lockedTags: Set<string>;
   /** What was last copied in each VM. */
   copied: Map<number, string>;
   /** Every container terminal opened so far, with what was typed and the sizes it was given. */
@@ -156,7 +158,7 @@ function settingsOf(mock: MockHost, { vmid }: MockGuest): MockSetting[] {
 
 /** Settings a running guest takes only when it next starts, as with a real host's usual options. */
 const NEED_RESTART = {
-  qemu: ['memory', 'cores', 'sockets', 'agent', 'ostype', 'vga'],
+  qemu: ['memory', 'cores', 'sockets', 'agent', 'ostype', 'vga', 'boot'],
   lxc: ['nameserver', 'searchdomain'],
 };
 const DISK = /^(ide|sata|scsi|virtio|mp)\d+$/;
@@ -180,16 +182,16 @@ const SETTING_PRIVILEGES: Record<MockGuest['type'], [RegExp, string][]> = {
     [/^(memory|balloon)$/, 'VM.Config.Memory'],
     [/^(cores|sockets)$/, 'VM.Config.CPU'],
     [/^vga$/, 'VM.Config.HWType'],
-    [/^(ide|sata|scsi|virtio|unused)\d+$/, 'VM.Config.Disk'],
+    [/^((ide|sata|scsi|virtio|unused)\d+|boot)$/, 'VM.Config.Disk'],
     [/^net\d+$/, 'VM.Config.Network'],
-    [/^(name|ostype|onboot|protection|agent|description)$/, 'VM.Config.Options'],
+    [/^(name|ostype|onboot|protection|agent|description|tags)$/, 'VM.Config.Options'],
   ],
   lxc: [
     [/^(memory|swap)$/, 'VM.Config.Memory'],
     [/^cores$/, 'VM.Config.CPU'],
     [/^(mp|unused)\d+$/, 'VM.Config.Disk'],
     [/^(net\d+|hostname|nameserver|searchdomain)$/, 'VM.Config.Network'],
-    [/^(onboot|protection|description)$/, 'VM.Config.Options'],
+    [/^(onboot|protection|description|tags)$/, 'VM.Config.Options'],
   ],
 };
 
@@ -217,6 +219,10 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
     const path = `/vms/${guest.vmid}`;
     if (!mock.permissions[path]?.[privilege]) return `Permission check failed (${path}, ${privilege})`;
   }
+  const absent = form.get('boot')?.replace('order=', '').split(';').find((key) => !list.some((item) => item.key === key));
+  if (absent !== undefined) return `invalid bootorder: device '${absent}' does not exist'`;
+  const tags = form.get('tags')?.split(';').find((tag) => mock.lockedTags.has(tag));
+  if (tags) return `Permission check failed (/, Sys.Modify for modifying tag '${tags}')`;
   if (mock.failNextSave) {
     const reason = mock.failNextSave;
     mock.failNextSave = '';
@@ -248,6 +254,7 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
     const item = list.find((entry) => entry.key === key);
     if (item && waits(key)) item.delete = 1;
     else takeOut(mock, list, key);
+    if (key === 'tags') delete guest.tags;
   }
   for (const [key, value] of changes) {
     let item = list.find((entry) => entry.key === key);
@@ -258,6 +265,7 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
       delete item.pending;
     }
     if (key === 'name' || key === 'hostname') guest.name = value;
+    if (key === 'tags') item.value = guest.tags = value.toLowerCase().split(';').sort().join(';');
   }
   return problem;
 }
@@ -447,6 +455,7 @@ export async function startMockHost({
         { key: 'net0', value: 'virtio=02:00:00:00:01:01,bridge=vmbr0,firewall=1,tag=10' },
         { key: 'onboot', value: 1 },
         { key: 'agent', value: 'enabled=1' },
+        { key: 'tags', value: 'a;b' },
         { key: 'description', value: 'Web server for the lab.\n<b>Restart after updates.</b>\n' },
         { key: 'meta', value: 'creation-qemu=9.2.0,ctime=1764550000' },
         { key: 'cipassword', value: '**********' },
@@ -483,6 +492,7 @@ export async function startMockHost({
     screens: [],
     pasted: [],
     copied: new Map(),
+    lockedTags: new Set(),
     terminals: [],
     keys: [],
     capsLock: new Map(),

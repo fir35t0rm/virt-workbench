@@ -151,7 +151,7 @@ try {
     { key: 'scsi0', value: 'local-lvm:vm-110-disk-0,size=64G' }, { key: 'ide2', value: 'none,media=cdrom' },
     { key: 'net0', value: 'virtio=02:00:00:00:01:10,bridge=vmbr0', pending: 'virtio=02:00:00:00:01:10,bridge=vmbr0,tag=20' },
     { key: 'ostype', value: 'l26' }, { key: 'agent', value: 1 }, { key: 'onboot', value: 1 },
-    { key: 'meta', value: 'creation-qemu=9.2.0,ctime=1764550000' },
+    { key: 'boot', value: 'order=scsi0;ide2' }, { key: 'meta', value: 'creation-qemu=9.2.0,ctime=1764550000' },
     { key: 'description', value: 'Desktop for testing.\nUpdates are installed on Fridays.' },
   ]);
 
@@ -160,6 +160,10 @@ try {
     await page.screenshot({ path: path.join(OUTPUT, `${name}.png`) });
     console.log(`Saved docs/images/${name}.png`);
   };
+  for (const item of first.guests) {
+    const tag = ({ 110: 'desktop', 201: 'network' } as Record<number, string>)[item.vmid];
+    if (tag) item.tags = tag;
+  }
   const row = (vmid: number, server = 'pve1.example.local') =>
     page.locator(`[data-server="${server}:8006"] [data-vmid="${vmid}"]`);
 

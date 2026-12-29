@@ -46,6 +46,31 @@ test('filters by name or ID, with every word', async () => {
   assert.equal((await listed()).length, 5);
 });
 
+test('sorts the guests, and remembers how', async () => {
+  const sort = page.getByRole('combobox', { name: 'Sort guests' });
+  assert.equal(await sort.inputValue(), 'id');
+  await sort.selectOption('name');
+  assert.deepEqual(await listed(), [201, 103, 104, 101, 102]);
+  await sort.selectOption('status');
+  const states = await page.locator('.guest .dot').evaluateAll((dots) => dots.map((dot) => dot.classList.contains('running')));
+  assert.deepEqual(states, states.toSorted((a, b) => Number(b) - Number(a)));
+  assert.ok(states.includes(true) && states.includes(false));
+  await running.picture('sorted');
+  assert.equal(await page.evaluate(() => localStorage.getItem('guestSort')), 'status');
+  await sort.selectOption('id');
+});
+
+test('shows tags, and finds guests by them', async () => {
+  assert.deepEqual(await page.locator('[data-vmid="101"] .tags span').allTextContents(), ['a', 'b']);
+  assert.equal(await page.locator('[data-vmid="102"] .tags').count(), 0);
+  running.mock.guests.find((guest) => guest.vmid === 104)!.tags = 'production;office-floor-2;linux;never-restart';
+  await search().fill('floor');
+  await page.locator('[data-vmid="104"]').waitFor();
+  assert.deepEqual(await listed(), [104]);
+  await search().fill('');
+  await running.picture('tags');
+});
+
 test('finds guests in a folded group, and stays after full screen', async () => {
   const group = page.locator('.server-name');
   await group.click();
@@ -78,6 +103,7 @@ test('the edge resizes the sidebar and leaves the console alone', async () => {
   assert.equal(await typing(), 'CANVAS');
   await drag(20);
   assert.equal(await width(), 180);
+  await running.picture('narrow-sidebar');
   await drag(1100);
   assert.ok((await width()) <= (await page.evaluate(() => innerWidth / 2)));
   assert.equal(await connected(), 1);

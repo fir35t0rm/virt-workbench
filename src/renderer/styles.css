@@ -335,10 +335,19 @@ button.link {
   border-bottom: 1px solid var(--line);
 }
 
+.workspace aside header {
+  flex-wrap: wrap;
+}
+
+.workspace aside header select {
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+}
+
 .workspace aside header strong {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  flex: 1 0 auto;
 }
 
 .servers {
@@ -421,6 +430,27 @@ button.link {
   grid-column: 2;
   overflow: hidden;
   font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On one line, so that a guest with many tags takes no more room than others. */
+.guest .tags {
+  display: flex;
+  grid-column: 2;
+  gap: 4px;
+  margin-top: 3px;
+  overflow: hidden;
+}
+
+.guest .tags span {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -687,6 +717,25 @@ dialog {
 
 dialog::backdrop {
   background: rgb(0 0 0 / 45%);
+}
+
+.boot {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.boot li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  border-bottom: 1px solid var(--line);
+}
+
+.boot .check {
+  flex: 1;
+  margin: 0;
 }
 
 dialog.settings {

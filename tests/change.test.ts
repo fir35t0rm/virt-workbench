@@ -237,6 +237,44 @@ test('knows which disks a guest starts from, and which are unused', () => {
   ]);
 });
 
+test('reads the boot order in each of the ways it can be written', () => {
+  const order = (config: ConfigReply) => readEditable('qemu', { ...CONFIG, ...config }).bootOrder;
+  assert.deepEqual(order({ boot: 'order=net0;scsi0' }), ['net0', 'scsi0']);
+  assert.deepEqual(order({}), ['scsi0', 'ide2', 'net0', 'net1']);
+  assert.deepEqual(order({ boot: 'dc', bootdisk: 'scsi0' }), ['ide2', 'scsi0']);
+  assert.deepEqual(order({ boot: 'legacy=n' }), ['net0', 'net1']);
+  assert.deepEqual(order({ boot: 'order=' }), []);
+  // One that is gone does not come back, and one that the window does not offer stays.
+  assert.deepEqual(order({ boot: 'order=scsi7;usb0;scsi0', usb0: 'host=1234:5678' }), ['usb0', 'scsi0']);
+  const { bootDevices } = readEditable('qemu', { ...CONFIG, usb0: 'host=1234:5678' });
+  assert.deepEqual(bootDevices.map((device) => device.id), ['scsi0', 'ide2', 'net0', 'net1']);
+  assert.equal(readEditable('lxc', { digest: 'x' }).bootOrder, null);
+});
+
+test('changes the boot order', () => {
+  const config = { ...DISKS, ide2: 'none,media=cdrom', net0: 'virtio=02:00:00:00:01:01,bridge=vmbr0' };
+  assert.deepEqual(build({ bootOrder: ['ide2', 'scsi0'] }, config), { boot: 'order=ide2;scsi0' });
+  assert.deepEqual(build({ bootOrder: ['scsi0', 'ide2', 'net0'] }, config), {});
+  assert.throws(() => build({ bootOrder: [] }, config), /at least one/);
+  for (const bootOrder of [['scsi9'], ['memory'], ['scsi0;args'], ['scsi0', 'scsi0']]) {
+    assert.throws(() => build({ bootOrder }, config), /no longer there/, bootOrder.join());
+  }
+  const detach = { scsi1: 'local-lvm:vm-101-disk-1' };
+  assert.throws(() => build({ bootOrder: ['scsi0', 'scsi1'], detach }, config), /no longer there/);
+  assert.throws(() => buildChange('lxc', { digest: 'x' }, { bootOrder: ['rootfs'] }), /no such setting/);
+});
+
+test('changes tags', () => {
+  const config = { ...CONFIG, tags: 'lab;web' };
+  assert.equal(readEditable('qemu', config).tags, 'lab web');
+  assert.deepEqual(build({ tags: ' web, New_1.0  lab+x' }, config), { tags: 'web;New_1.0;lab+x' });
+  assert.deepEqual(build({ tags: 'lab web ' }, config), {});
+  assert.deepEqual(build({ tags: ' ' }, config), { delete: 'tags' });
+  assert.deepEqual(build({ tags: '' }), {});
+  assert.deepEqual(buildChange('lxc', { digest: 'x' }, { tags: 'dns' }), { tags: 'dns' });
+  for (const tags of ['-x', 'a/b', 'caf\u00e9', 'a=b']) assert.throws(() => build({ tags }, config), /A tag can have/, tags);
+});
+
 test('detaches, attaches and deletes only the disk that was meant', () => {
   const of = (change: SettingsChange, config = DISKS) => buildChange('qemu', config, change);
   const [second, spare] = ['local-lvm:vm-101-disk-1', 'local-lvm:vm-101-disk-2'];

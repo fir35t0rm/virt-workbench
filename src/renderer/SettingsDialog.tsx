@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   EDIT_PRIVILEGES,
   NO_ADDRESS_YET,
@@ -6,6 +6,7 @@ import {
   type AdapterChange,
   type Addresses,
   type AttachDisk,
+  type BootDevice,
   type DiskFolder,
   type EditableAdapter,
   type EditableDisk,
@@ -511,6 +512,21 @@ function listSections(
             ),
           } satisfies Section,
         ]),
+    ...(now.bootOrder
+      ? [
+          {
+            id: 'boot',
+            part: 'disk',
+            icon: 'chip',
+            label: 'Boot order',
+            value: base.bootDevices.find((device) => device.id === now.bootOrder![0])?.label ?? 'Nothing',
+            changed: now.bootOrder.join() !== base.bootOrder?.join(),
+            fields: (
+              <BootFields devices={base.bootDevices} order={now.bootOrder} onChange={(bootOrder) => set({ bootOrder })} />
+            ),
+          } satisfies Section,
+        ]
+      : []),
     // Proxmox VE counts a container's name and DNS as part of its network.
     ...(container
       ? [
@@ -556,7 +572,7 @@ function listSections(
       icon: 'chip',
       label: 'Options',
       value: container ? '' : now.name,
-      changed: differs(...(container ? [] : (['name'] as const)), 'system', 'startAtBoot', 'guestAgent', 'protection'),
+      changed: differs(...(container ? [] : (['name'] as const)), 'system', 'tags', 'startAtBoot', 'guestAgent', 'protection'),
       fields: (
         <>
           {!container && (
@@ -574,6 +590,13 @@ function listSections(
               </select>
             </label>
           )}
+          <TextField
+            name="tags"
+            label="Tags"
+            value={now.tags}
+            hint="Separated by spaces, such as: web lab"
+            onChange={(tags) => set({ tags })}
+          />
           <CheckField
             name="startAtBoot"
             label="Start when the server starts"
@@ -690,6 +713,81 @@ function CheckField({ name, label, checked, onChange }: CheckProps) {
   );
 }
 
+interface BootProps {
+  devices: BootDevice[];
+  order: string[];
+  onChange: (order: string[]) => void;
+}
+
+function BootFields({ devices, order, onChange }: BootProps) {
+  const list = useRef<HTMLOListElement>(null);
+  /** The control that was used last. Moving its row would otherwise take the focus from it. */
+  const used = useRef('');
+  useLayoutEffect(() => {
+    if (used.current) list.current?.querySelector<HTMLElement>(used.current)?.focus();
+    used.current = '';
+  }, [order]);
+
+  const change = (id: string, control: string, next: string[]) => {
+    used.current = `[data-boot="${id}"] [name="${control}"]`;
+    onChange(next);
+  };
+  const move = (id: string, control: 'up' | 'down') => {
+    const from = order.indexOf(id);
+    const to = from + (control === 'up' ? -1 : 1);
+    if (to >= 0 && to < order.length) change(id, control, order.toSpliced(from, 1).toSpliced(to, 0, id));
+  };
+  const rows = [
+    ...order.flatMap((id) => devices.find((device) => device.id === id) ?? []),
+    ...devices.filter((device) => !order.includes(device.id)),
+  ];
+  return (
+    <>
+      <p>The VM tries the ticked devices from the top down when it starts.</p>
+      <ol className="boot" ref={list}>
+        {rows.map(({ id, label }) => {
+          const index = order.indexOf(id);
+          return (
+            <li key={id} data-boot={id}>
+              <CheckField
+                name="use"
+                label={label}
+                checked={index >= 0}
+                onChange={(on) => change(id, 'use', on ? [...order, id] : order.filter((item) => item !== id))}
+              />
+              {index >= 0 && (
+                <>
+                  <button
+                    type="button"
+                    name="up"
+                    aria-label={`Move ${label} up`}
+                    aria-disabled={index === 0}
+                    onClick={() => move(id, 'up')}
+                  >
+                    Up
+                  </button>
+                  <button
+                    type="button"
+                    name="down"
+                    aria-label={`Move ${label} down`}
+                    aria-disabled={index === order.length - 1}
+                    onClick={() => move(id, 'down')}
+                  >
+                    Down
+                  </button>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="muted">
+        To install from a CD image, choose it under the CD/DVD drive, then move that drive to the top.
+      </p>
+    </>
+  );
+}
+
 interface DiskProps {
   disk: EditableDisk;
   size: number;
@@ -740,7 +838,9 @@ function DiskFields({ disk, size, guest, detached, isProtected, onChange, onDeta
       </div>
       {disk.starts && (
         <p className="muted">
-          The {container ? 'container' : 'VM'} starts from this disk, so it can't be detached here.
+          {container
+            ? "The container starts from this disk, so it can't be detached here."
+            : "This disk is in the boot order, so it can't be detached. Take it out under Boot order and save first."}
         </p>
       )}
       {!disk.starts && isProtected && <p className="muted">{PROTECTED}</p>}

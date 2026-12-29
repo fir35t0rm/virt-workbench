@@ -64,6 +64,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 29 Dec 2026 | **Paste into VM** types the text on the clipboard as key presses, and **Copy from VM** copies what is selected there | Sharing the clipboard needs a desktop and an agent in the VM. Typing also works with a text login |
 | 29 Dec 2026 | **Copy from container** and **Paste into container** in the **Guest** menu, and a **Quick guide** in the **Help** menu | The keys for a container's terminal are not the usual ones, so people need to see them somewhere |
 | 29 Dec 2026 | Ctrl+Shift+C and Ctrl+Shift+V also copy and paste in VMs. A preference gives the keys back to the VM | The same keys work in every console. VMware Workstation Pro passes them on to the VM |
+| 29 Dec 2026 | A disk can be detached once it is out of the boot order. Before, the app refused this for every disk the VM could start from | The boot order can now be changed in the app |
 
 ## Not considered in the draft
 
@@ -83,9 +84,8 @@ The only thing added to the draft after it was finished is the line at the top t
 
 | Item | Draft section |
 | --- | --- |
-| Sort the lists | Listings |
 | SPICE consoles. Left for a later version on 29 Dec 2026, because copy and paste works without them | Console viewer selection |
-| Move disks to another storage, change tags and boot order, and add or remove other devices | F6 to F8 |
+| Move disks to another storage, and add or remove other devices | F6 to F8 |
 | Restoring and deleting backups | An open question in the draft. The app does neither for now |
 | Logs of tasks other than backups | F13. The app waits for them and shows errors, but not the log |
 | Independent security review | Further security requirements |

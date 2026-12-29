@@ -9,7 +9,19 @@ import { hasPrivilege } from '../src/main/permissions.ts';
 import { portableDataFolder } from '../src/main/portable.ts';
 import { Settings } from '../src/main/settings.ts';
 import { inputFrame, readLoginReply, resizeFrame } from '../src/main/terminal.ts';
+import { sortGuests } from '../src/renderer/guestSort.ts';
 import { keyFor, MOST_TYPED, typingProblem } from '../src/shared/typing.ts';
+
+test('sorts guests, and those that are alike by ID', () => {
+  const guests = [
+    { vmid: 9, name: 'web-10', status: 'stopped', type: 'qemu' as const },
+    { vmid: 3, name: 'Web-2', status: 'running', type: 'lxc' as const },
+    { vmid: 5, name: 'db', status: 'paused', type: 'qemu' as const },
+    { vmid: 4, name: 'db', status: 'running', type: 'qemu' as const },
+  ];
+  const by = (sort: 'id' | 'name' | 'status' | 'type') => sortGuests(guests, sort).map((guest) => guest.vmid);
+  assert.deepEqual([by('id'), by('name'), by('status'), by('type')], [[3, 4, 5, 9], [4, 5, 3, 9], [3, 4, 5, 9], [4, 5, 9, 3]]);
+});
 
 test('can type everything on a US keyboard, and says what it cannot', () => {
   for (let code = 0x20; code < 0x7f; code++) {

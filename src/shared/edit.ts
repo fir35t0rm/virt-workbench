@@ -50,6 +50,12 @@ export interface UnusedDisk {
   volume: string;
 }
 
+/** A device that a virtual machine can start from. */
+export interface BootDevice {
+  id: string;
+  label: string;
+}
+
 /** Containers only: the folder a disk appears as, and whether backups include it. */
 export interface DiskFolder {
   path?: string;
@@ -120,7 +126,13 @@ export interface EditableSettings {
   unused: UnusedDisk[];
   drives: EditableDrive[];
   adapters: EditableAdapter[];
+  /** Empty for a container. */
+  bootDevices: BootDevice[];
+  /** The devices that a virtual machine tries to start from, first one first. Null for a container. */
+  bootOrder: string[] | null;
   name: string;
+  /** Separated by spaces. */
+  tags: string;
   /** Null for a container, where it comes from its template. */
   system: string | null;
   startAtBoot: boolean;
@@ -154,7 +166,7 @@ export interface EditChoices {
 
 /** Only what the user changed. */
 export interface SettingsChange
-  extends Partial<Omit<EditableSettings, 'type' | 'digest' | 'disks' | 'unused' | 'drives' | 'adapters'>> {
+  extends Partial<Omit<EditableSettings, 'type' | 'digest' | 'disks' | 'unused' | 'drives' | 'adapters' | 'bootDevices'>> {
   /** The new size in GiB, by disk. */
   disks?: Record<string, number>;
   newDisk?: NewDisk;

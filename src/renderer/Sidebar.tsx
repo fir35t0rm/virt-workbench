@@ -1,7 +1,8 @@
-import type { MouseEvent } from 'react';
+import { useState, type MouseEvent } from 'react';
 import type { Guest, SessionInfo } from '../shared/types.ts';
 import type { Session } from './App.tsx';
 import { guestKey, serverName } from './guestActions.ts';
+import { SORTS, sortGuests, storedSort, storeSort, type Sort } from './guestSort.ts';
 import { SidebarEdge, useSidebarWidth } from './SidebarEdge.tsx';
 import type { GuestList } from './useGuestLists.ts';
 
@@ -16,7 +17,7 @@ interface Props {
   /** Servers whose guests are folded away. */
   folded: Record<string, boolean>;
   onFold: (address: string) => void;
-  /** Shows only guests whose ID or name has every word of this. */
+  /** Shows only guests whose ID, name or tags have every word of this. */
   filter: string;
   onFilter: (text: string) => void;
   onOpen: (guest: Guest) => void;
@@ -30,6 +31,7 @@ interface Props {
 
 export function Sidebar(props: Props) {
   const [width, setWidth] = useSidebarWidth();
+  const [sort, setSort] = useState(storedSort);
   const { sessions, saved } = props;
   // A saved server keeps its place in the list when it connects or disconnects.
   const others = sessions.filter(({ address }) => !saved.some((item) => item.address === address));
@@ -41,7 +43,7 @@ export function Sidebar(props: Props) {
           type="search"
           name="filter"
           aria-label="Filter guests"
-          placeholder="Filter by name or ID"
+          placeholder="Filter by name, ID or tag"
           value={props.filter}
           onChange={(event) => props.onFilter(event.target.value)}
           disabled={props.sessions.length === 0}
@@ -49,6 +51,23 @@ export function Sidebar(props: Props) {
         />
         <header>
           <strong>Servers</strong>
+          <select
+            name="sort"
+            aria-label="Sort guests"
+            title="Sort guests"
+            value={sort}
+            onChange={(event) => {
+              const chosen = event.target.value as Sort;
+              setSort(chosen);
+              storeSort(chosen);
+            }}
+          >
+            {Object.entries(SORTS).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             aria-disabled={Boolean(props.refreshProblem)}
@@ -65,7 +84,7 @@ export function Sidebar(props: Props) {
           {servers.map((server) => {
             const session = sessions.find((item) => item.address === server.address);
             return session ? (
-              <ServerGroup key={server.address} session={session} {...props} />
+              <ServerGroup key={server.address} session={session} sort={sort} {...props} />
             ) : (
               <SavedServer key={server.address} server={server} {...props} />
             );
@@ -110,12 +129,12 @@ function SavedServer({
   );
 }
 
-function ServerGroup({ session, ...props }: Props & { session: Session }) {
+function ServerGroup({ session, sort, ...props }: Props & { session: Session; sort: Sort }) {
   const { address, user, ended } = session;
   const { guests = null, error = '' } = props.lists[address] ?? {};
   const words = props.filter.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = guests?.filter((guest) => {
-    const text = `${guest.vmid} ${guest.name}`.toLowerCase();
+  const shown = sortGuests(guests ?? [], sort).filter((guest) => {
+    const text = `${guest.vmid} ${guest.name} ${guest.tags.join(' ')}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
   // The node says nothing new unless the server is a cluster.
@@ -154,7 +173,7 @@ function ServerGroup({ session, ...props }: Props & { session: Session }) {
       {open && !ended && (
         <>
           <ul>
-            {shown?.map((guest) => {
+            {shown.map((guest) => {
               const key = guestKey(guest);
               const busy = props.progress[key];
               return (
@@ -175,13 +194,20 @@ function ServerGroup({ session, ...props }: Props & { session: Session }) {
                       {guest.type === 'lxc' ? 'CT' : 'VM'} · {busy ?? guest.status}
                       {showNode && ` · ${guest.node}`}
                     </span>
+                    {guest.tags.length > 0 && (
+                      <span className="tags" title={guest.tags.join(', ')}>
+                        {guest.tags.map((tag) => (
+                          <span key={tag}>{tag}</span>
+                        ))}
+                      </span>
+                    )}
                   </button>
                 </li>
               );
             })}
           </ul>
           {!guests && !error && <p className="muted pad">Loading guests…</p>}
-          {guests && guests.length > 0 && shown?.length === 0 && (
+          {guests && guests.length > 0 && shown.length === 0 && (
             <p className="muted pad">No matching guests.</p>
           )}
           {guests?.length === 0 && (

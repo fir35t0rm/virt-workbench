@@ -60,7 +60,8 @@ test('describes a virtual machine, in a fixed order', () => {
     'Unused disk 0: On local-lvm',
   ]);
   assert.deepEqual(words(options), [
-    'Operating system: Windows 11, 2022 or 2025', 'Firmware: UEFI', 'Guest agent: On',
+    'Operating system: Windows 11, 2022 or 2025', 'Firmware: UEFI',
+    'Boot order: Hard disk (SCSI 2), CD/DVD (IDE 2), CD/DVD (SATA 0), Network adapter 0, Network adapter 1', 'Guest agent: On',
     'Start at boot: Yes', 'Protection: Off', 'Snapshot: before-update',
   ]);
   assert.equal(created, 1_764_550_000_000);
@@ -99,6 +100,7 @@ test('shows changes that wait for a restart', () => {
     { key: 'net1', pending: 'virtio=02:00:00:00:00:02,bridge=vmbr1' },
     { key: 'scsi0', value: 'local-lvm:vm-1-disk-0,size=8G', pending: 'local-lvm:vm-1-disk-0,cache=writeback,size=8G' },
     { key: 'onboot', value: 0, pending: 1 },
+    { key: 'boot', value: 'order=scsi0', pending: 'order=net1;scsi0' },
   ]);
   const changes = (list: Setting[]) => list.filter((item) => item.pending).map((item) => [item.id, item.value, item.pending]);
   assert.deepEqual(changes(devices), [
@@ -107,7 +109,10 @@ test('shows changes that wait for a restart', () => {
     ['net0', 'vmbr0', 'Removed'],
     ['net1', 'Not there yet', 'vmbr1'],
   ]);
-  assert.deepEqual(changes(options), [['onboot', 'No', 'Yes']]);
+  assert.deepEqual(changes(options), [
+    ['boot', 'Hard disk (SCSI 0)', 'Network adapter 1, Hard disk (SCSI 0)'],
+    ['onboot', 'No', 'Yes'],
+  ]);
 });
 
 test('passes on nothing that the screen does not show', () => {
