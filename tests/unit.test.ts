@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 import { formatAddress, parseHostAddress } from '../src/main/address.ts';
 import { IdleTimer } from '../src/main/idle.ts';
 import { hasPrivilege } from '../src/main/permissions.ts';
@@ -12,6 +13,22 @@ import { colourTag, readTagColours } from '../src/main/tagColours.ts';
 import { inputFrame, readLoginReply, resizeFrame } from '../src/main/terminal.ts';
 import { sortGuests } from '../src/renderer/guestSort.ts';
 import { keyFor, MOST_TYPED, typingProblem } from '../src/shared/typing.ts';
+
+test('the README names the files that a build makes', () => {
+  const { nsis, portable, appImage } = parse(fs.readFileSync('electron-builder.yml', 'utf8'));
+  const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+  const readme = fs.readFileSync('README.md', 'utf8');
+  const made = [[nsis, 'exe'], [portable, 'exe'], [appImage, 'AppImage']].map(([{ artifactName }, ext]) =>
+    artifactName.replace('${version}', version).replace('${arch}', 'x64').replace('${ext}', ext),
+  );
+  assert.deepEqual(made, [
+    `Virt-Workbench-Setup-${version}-Win-x64.exe`,
+    `Virt-Workbench-Portable-${version}-Win-x64.exe`,
+    `Virt-Workbench-${version}-Linux-x64.AppImage`,
+  ]);
+  const named = new Set(readme.match(/Virt-Workbench-[\w.-]+\.(exe|AppImage)/g));
+  assert.deepEqual([...named].sort(), made.toSorted());
+});
 
 test('gives tags the colours of the Proxmox VE web page', () => {
   // Worked out with the web page's own code.

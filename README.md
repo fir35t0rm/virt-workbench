@@ -52,17 +52,17 @@ Choose one file:
 
 | File | For |
 | --- | --- |
-| `Virt-Workbench-Setup-0.2.0.exe` | Windows, installed like other programs |
-| `Virt-Workbench-Portable-0.2.0.exe` | Windows, without installing |
-| `Virt-Workbench-0.2.0.AppImage` | Linux |
+| `Virt-Workbench-Setup-0.2.0-Win-x64.exe` | Windows, installed like other programs |
+| `Virt-Workbench-Portable-0.2.0-Win-x64.exe` | Windows, without installing |
+| `Virt-Workbench-0.2.0-Linux-x64.AppImage` | Linux |
 
-These files are for Intel and AMD (x64) processors. If you aren't sure which Windows file to use, take the installer.
+The end of each name says which system and processor it is for. `x64` means 64-bit Intel and AMD processors, which most computers have. There is no version for ARM (`arm64`) processors yet. If you aren't sure which Windows file to use, take the installer.
 
 The Windows programs are not signed, so Windows may show **Windows protected your PC**. If you got the file from this repository or built it yourself, select **More info**, then **Run anyway**.
 
 ### Windows installer
 
-1. Open `Virt-Workbench-Setup-0.2.0.exe`.
+1. Open `Virt-Workbench-Setup-0.2.0-Win-x64.exe`.
 2. Select **Next** on the welcome page. Then read the licence and select **I Agree**.
 3. Choose who to install it for. If you choose only yourself, you don't need an administrator.
 4. Choose the folder and select **Install**. If you are installing for everyone, Windows asks for an administrator at this point.
@@ -72,7 +72,7 @@ To remove it, go to **Settings > Apps > Installed apps**. You can also right-cli
 
 ### Windows portable version
 
-Put `Virt-Workbench-Portable-0.2.0.exe` in any folder and open it. It unpacks itself each time, so it takes longer to start than the installed version.
+Put `Virt-Workbench-Portable-0.2.0-Win-x64.exe` in any folder and open it. It unpacks itself each time, so it takes longer to start than the installed version.
 
 It keeps its settings beside it, in a folder called `Virt-Workbench-Portable-Data`. To move it to another place or computer, move both. The folder holds your server addresses, accepted certificates and any remembered user names, but never passwords. Look after it as you would the servers' details.
 
@@ -84,8 +84,8 @@ To remove it, delete the file and the folder.
 2. Allow the file to run, then open it:
 
    ```bash
-   chmod +x Virt-Workbench-0.2.0.AppImage
-   ./Virt-Workbench-0.2.0.AppImage
+   chmod +x Virt-Workbench-0.2.0-Linux-x64.AppImage
+   ./Virt-Workbench-0.2.0-Linux-x64.AppImage
    ```
 
 An AppImage does not add itself to your app menu. To remove it, delete the file. If it doesn't start, see [If something goes wrong](#if-something-goes-wrong).
@@ -158,8 +158,8 @@ Build on the same kind of system that the program is for. You can't make the Win
 
 | System | Command | Makes |
 | --- | --- | --- |
-| Windows | `npm run dist` | `Virt-Workbench-Setup-0.2.0.exe` and `Virt-Workbench-Portable-0.2.0.exe` |
-| Linux | `npm run dist:linux` | `Virt-Workbench-0.2.0.AppImage` |
+| Windows | `npm run dist` | `Virt-Workbench-Setup-0.2.0-Win-x64.exe` and `Virt-Workbench-Portable-0.2.0-Win-x64.exe` |
+| Linux | `npm run dist:linux` | `Virt-Workbench-0.2.0-Linux-x64.AppImage` |
 | macOS | Not set up yet | [Run it from the source code](#run-it-from-the-source-code) instead |
 
 When the command has finished, the files are in the `release` folder. Follow the steps under [Install](#install) to use them. You don't need anything else in that folder.

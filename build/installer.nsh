@@ -8,7 +8,12 @@
 # Packs the files one by one, so that the install page can list them. electron-builder's way is a
 # single archive, which cannot.
 !ifndef BUILD_UNINSTALLER
-  !define APP_BUILD_DIR "${PROJECT_DIR}\release\win-unpacked"
+  # APP_ARM64 is set when the installer is for ARM computers.
+  !ifdef APP_ARM64
+    !define APP_BUILD_DIR "${PROJECT_DIR}\release\win-arm64-unpacked"
+  !else
+    !define APP_BUILD_DIR "${PROJECT_DIR}\release\win-unpacked"
+  !endif
   SetCompressor lzma
 !endif
 

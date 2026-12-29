@@ -65,6 +65,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | 29 Dec 2026 | **Copy from container** and **Paste into container** in the **Guest** menu, and a **Quick guide** in the **Help** menu | The keys for a container's terminal are not the usual ones, so people need to see them somewhere |
 | 29 Dec 2026 | Ctrl+Shift+C and Ctrl+Shift+V also copy and paste in VMs. A preference gives the keys back to the VM | The same keys work in every console. VMware Workstation Pro passes them on to the VM |
 | 29 Dec 2026 | Tags have the colours of the Proxmox VE web page, with those an administrator has chosen. The app works them out with its own code | People see the same colour in both places. The web page's code is under the AGPL, so none of it is used |
+| 29 Dec 2026 | The names of the finished programs end with the system and processor, such as `Win-x64` and `Linux-x64` | People can tell which file they need, also if there are ARM versions later |
 | 29 Dec 2026 | A disk can be detached once it is out of the boot order. Before, the app refused this for every disk the VM could start from | The boot order can now be changed in the app |
 
 ## Not considered in the draft
