@@ -46,7 +46,9 @@ Allow about 400 MB of disk space for the app.
 
 ## Install
 
-> **There is no download yet.** The first release is still being prepared, and will appear on the [Releases page](https://github.com/fir35t0rm/virt-workbench/releases). Until then, [build it yourself](#build-it-yourself). That gives you the same files, so the steps below work for those too.
+> **There is no download yet.** The first release is still being prepared, and will appear on the [Releases page](https://github.com/fir35t0rm/virt-workbench/releases). Until then, [make the program yourself](#build-it-yourself). You get the same files, so the steps below work for those too.
+
+Choose one file:
 
 | File | For |
 | --- | --- |
@@ -54,7 +56,7 @@ Allow about 400 MB of disk space for the app.
 | `Virt-Workbench-Portable-0.2.0.exe` | Windows, without installing |
 | `Virt-Workbench-0.2.0.AppImage` | Linux |
 
-These files are for Intel and AMD (x64) processors.
+These files are for Intel and AMD (x64) processors. If you aren't sure which Windows file to use, take the installer.
 
 The Windows programs are not signed, so Windows may show **Windows protected your PC**. If you got the file from this repository or built it yourself, select **More info**, then **Run anyway**.
 
@@ -88,6 +90,14 @@ To remove it, delete the file and the folder.
 
 An AppImage does not add itself to your app menu. To remove it, delete the file. If it doesn't start, see [If something goes wrong](#if-something-goes-wrong).
 
+### Update
+
+The app doesn't update itself. Close it first, then:
+
+- **Windows installer:** open the new installer. It replaces the old version and keeps your settings.
+- **Windows portable version:** put the new file in the same folder as `Virt-Workbench-Portable-Data`, and delete the old file.
+- **Linux AppImage:** delete the old file and use the new one. Allow the new one to run, as in the steps above.
+
 ### Open it once
 
 Only one copy of the app can be open at a time. If you open it again, you go back to the window you already have. On some Linux desktops, that window is highlighted in the taskbar instead. You can connect to several servers in that window. The installed and portable versions count as separate apps.
@@ -103,39 +113,71 @@ The Windows portable version uses its own `Virt-Workbench-Portable-Data` folder 
 
 ## Build it yourself
 
-You need [Node.js](https://nodejs.org) 22.18 or later, and about 1 GB of free disk space.
+You can use the source code in two ways. Both start with the same steps.
 
-1. Download this repository with **Code > Download ZIP** and unzip it, or clone it with Git.
-2. Open a terminal in the folder.
-3. Install the parts it needs:
+- **[Run it](#run-it-from-the-source-code)** straight from the source code. This is the quickest way to try the app.
+- **[Make a program](#make-a-program)** that you can install, or copy to another computer.
+
+### Get ready
+
+1. **Install [Node.js](https://nodejs.org), version 22.18 or later.** On Linux, the version that comes with your distribution may be too old. Check yours with `node --version`.
+2. **Get the source code** in one of these ways:
+   - On GitHub, select **Code > Download ZIP**. Then unzip the file.
+   - With Git 2.42 or later:
+
+     ```bash
+     git clone https://github.com/fir35t0rm/virt-workbench.git
+     ```
+
+3. **Open a terminal in the project folder.** That is the folder with `package.json` in it. On Windows, use **Command Prompt**: open the folder in File Explorer, type `cmd` in the address bar and press Enter. PowerShell normally [refuses to run npm](#if-something-goes-wrong).
+4. **Download the parts that the app is made from:**
 
    ```bash
    npm install
    ```
 
-Don't use `sudo` for these commands. It isn't needed, and it can stop later builds from working.
+   It may show warnings about a deprecated package and about install scripts. You can ignore both.
+
+On Linux and macOS, don't use `sudo` for any of these commands. It isn't needed, and it can stop later builds from working.
 
 ### Run it from the source code
-
-This works the same way on Windows, Linux and macOS, but has not been tested on macOS:
 
 ```bash
 npm start
 ```
 
-The first run also downloads Electron, which can take a few minutes.
+This builds the app and opens it. The first time, it also downloads Electron, which can take a few minutes. Leave the terminal open while you use the app.
+
+It works the same way on Windows, Linux and macOS, but nobody has tested it on macOS. Allow about 1 GB of disk space.
+
+It shares its settings with the installed version and the AppImage. If one of those is already open, close it first. Otherwise you only go back to that window.
 
 ### Make a program
 
-Build on the system that the program is for. The files go in the `release` folder.
+Build on the same kind of system that the program is for. You can't make the Windows files on Linux, or the other way round. Allow about 2 GB of disk space.
 
 | System | Command | Makes |
 | --- | --- | --- |
-| Windows | `npm run dist` | The installer and the portable version |
-| Linux | `npm run dist:linux` | The AppImage |
-| macOS | Not set up yet | Use `npm start` for now |
+| Windows | `npm run dist` | `Virt-Workbench-Setup-0.2.0.exe` and `Virt-Workbench-Portable-0.2.0.exe` |
+| Linux | `npm run dist:linux` | `Virt-Workbench-0.2.0.AppImage` |
+| macOS | Not set up yet | [Run it from the source code](#run-it-from-the-source-code) instead |
 
-To use your own icon, replace `build/icon.png` with a picture of 512 by 512 pixels.
+When the command has finished, the files are in the `release` folder. Follow the steps under [Install](#install) to use them. You don't need anything else in that folder.
+
+Before you build again, close the installer and any copy of the app that you opened from the `release` folder. New files replace old ones with the same name.
+
+To use your own icon, replace `build/icon.png` with a picture of 512 by 512 pixels before you build.
+
+### Get a newer version of the source code
+
+If you used Git, run these in the project folder. If you downloaded a ZIP file, download it again and start from step 3.
+
+```bash
+git pull
+npm install
+```
+
+Then run the app or make the program again.
 
 ## Use it
 
@@ -327,6 +369,9 @@ Many Proxmox VE servers use a certificate that the app can't verify. To check th
 | No guests are listed | Ask your administrator for `VM.Audit` on the guests you need. |
 | A power button is greyed out | Point to it to see the reason. |
 | The console is black | The guest's display may be asleep. Select the console and press a key. |
+| Windows: "npm.ps1 cannot be loaded because running scripts is disabled" | PowerShell blocks scripts unless you change its settings. Use Command Prompt instead, or type `npm.cmd` in place of `npm`. |
+| "npm" is not recognised or not found | Install [Node.js](https://nodejs.org), then open a new terminal. |
+| Building stops with `Unknown file extension ".ts"` | Your Node.js is too old. Install version 22.18 or later. |
 | Linux: the AppImage mentions FUSE | Install your distribution's `fuse3` package. Or start the file with `--appimage-extract-and-run` after its name. |
 | Linux: the app says it cannot start safely | Your system is blocking the sandbox that protects your computer. Ubuntu 24.04 and later do this by default. Ask whoever manages the computer to allow "unprivileged user namespaces" for the app. |
 | The app says the certificate has changed | It may have been renewed. Check with whoever runs the server before you accept it. |

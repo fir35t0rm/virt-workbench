@@ -28,11 +28,14 @@ You need [Node.js](https://nodejs.org) 22.18 or later, Git and `openssl`. Git fo
 ```bash
 git clone https://github.com/fir35t0rm/virt-workbench.git
 cd virt-workbench
+git switch develop
 npm install
 npm start
 ```
 
-The repository uses Git's SHA-256 format. If your Git program can't open it, update it first.
+New work goes on the `develop` branch. `main` holds the last release.
+
+The repository uses Git's SHA-256 format, so you need Git 2.42 or later. On Windows, run these in Command Prompt or Git Bash, because PowerShell normally [refuses to run npm](README.md#if-something-goes-wrong).
 
 ## Test your change
 
