@@ -145,3 +145,24 @@ test('the portable version keeps its data beside it, or says that it cannot', ()
     fs.rmSync(place, { recursive: true, force: true });
   }
 });
+
+test('remembers which VMs share the clipboard, until the server is removed', () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-'));
+  try {
+    const settings = new Settings(folder);
+    settings.update('a:8006', { pin: 'AA' });
+    settings.setClipboard('a:8006', 101, 'one');
+    settings.setClipboard('a:8006', 102, 'two');
+    settings.setClipboard('a:8006', 102, null);
+    const again = new Settings(folder);
+    assert.equal(again.sharesClipboard('a:8006', 101, 'one'), true);
+    assert.equal(again.sharesClipboard('a:8006', 101, 'another VM'), false);
+    assert.equal(again.sharesClipboard('a:8006', 102, 'two'), false);
+    assert.equal(again.sharesClipboard('b:8006', 101, 'one'), false);
+    assert.equal(again.host('a:8006').pin, 'AA');
+    again.forget('a:8006');
+    assert.equal(new Settings(folder).sharesClipboard('a:8006', 101, 'one'), false);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+});

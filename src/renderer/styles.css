@@ -793,8 +793,9 @@ dialog.settings {
   height: 100%;
 }
 
-.console header [role='status'] {
-  flex: 1;
+/* Pushes the buttons to the other side. */
+.console header [role='status']:last-of-type {
+  margin-right: auto;
 }
 
 /* The console alone, or the guest's settings with its screen beside them. */

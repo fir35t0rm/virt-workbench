@@ -11,6 +11,8 @@ type State = 'connecting' | 'connected' | 'closed';
 export interface ConsoleHandle {
   /** Missing for containers, which have no use for it. */
   sendCtrlAltDel?: () => void;
+  /** Missing for containers, and for VMs that are not set up for it. */
+  clipboard?: { shared: boolean; share: (on: boolean) => void };
 }
 
 interface Props {
@@ -47,6 +49,9 @@ export function ConsoleView({
   const [state, setState] = useState<State>('connecting');
   const [reason, setReason] = useState('');
   const [attempt, setAttempt] = useState(0);
+  /** The console's id, and whether it shares the clipboard. Null if it can't. */
+  const [clipboard, setClipboard] = useState<{ id: string; shared: boolean } | null>(null);
+  const [tooLong, setTooLong] = useState(false);
   /** Whether to take the keyboard on connecting. Never true for a tab in the background. */
   const wantsFocus = useRef(false);
   const { server, vmid } = guest;
@@ -78,11 +83,32 @@ export function ConsoleView({
     viewer.current?.focus();
   }
 
+  async function share(id: string, on: boolean) {
+    const shared = await window.api.shareClipboard(id, on);
+    // Another console may have taken its place while the user was asked.
+    setClipboard((current) => {
+      if (current?.id !== id) return current;
+      viewer.current?.shareClipboard?.(shared);
+      return { id, shared };
+    });
+    viewer.current?.focus();
+  }
+
   useEffect(() => {
     if (state !== 'connected' || preview) return;
-    onHandle(key, isTerminal ? {} : { sendCtrlAltDel });
+    onHandle(
+      key,
+      isTerminal
+        ? {}
+        : {
+            sendCtrlAltDel,
+            ...(clipboard && {
+              clipboard: { shared: clipboard.shared, share: (on) => void share(clipboard.id, on) },
+            }),
+          },
+    );
     return () => onHandle(key, undefined);
-  }, [state, preview, key, isTerminal, onHandle]);
+  }, [state, preview, key, isTerminal, clipboard, onHandle]);
 
   // The console drops while a guest reboots. Reconnect once the guest is back.
   const wasBusy = useRef(false);
@@ -95,6 +121,8 @@ export function ConsoleView({
     let mounted = true;
     setState('connecting');
     setReason('');
+    setClipboard(null);
+    setTooLong(false);
 
     const events: ViewerEvents = {
       onConnect: () => {
@@ -108,6 +136,9 @@ export function ConsoleView({
         setReason(why);
         setState('closed');
       },
+      onTooLong: (on) => {
+        if (mounted) setTooLong(on);
+      },
     };
 
     void (async () => {
@@ -120,7 +151,8 @@ export function ConsoleView({
         events.onClose(result.error);
         return;
       }
-      const { id, password } = result.value;
+      const { id, password, clipboard: support } = result.value;
+      setClipboard(support && { id, shared: support.shared });
       viewer.current =
         password === null
           ? openTerminal(screen.current!, id, latestPreview.current, events)
@@ -128,6 +160,7 @@ export function ConsoleView({
               screen.current!,
               id,
               password,
+              support,
               latestScale.current,
               latestPreview.current,
               events,
@@ -151,6 +184,11 @@ export function ConsoleView({
           {state === 'connecting' ? 'Connecting…' : state === 'connected' ? 'Connected' : 'Closed'}
           {preview && ', view only'}
         </span>
+        {state === 'connected' && clipboard?.shared && (
+          <span className="muted" role="status">
+            {tooLong ? 'The copied text is too long to share' : 'Clipboard shared'}
+          </span>
+        )}
         {preview && (
           <button type="button" className="primary" onClick={onShowConsole}>
             Show console

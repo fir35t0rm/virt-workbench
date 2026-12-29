@@ -480,6 +480,37 @@ function listSections(
         ),
       };
     }),
+    ...(now.clipboard === null
+      ? []
+      : [
+          {
+            id: 'display',
+            part: 'display',
+            icon: 'display',
+            label: 'Display',
+            value: now.clipboard ? 'Clipboard on' : '',
+            changed: differs('clipboard'),
+            fields: (
+              <>
+                <CheckField
+                  name="clipboard"
+                  label="Let consoles share their clipboard with this VM"
+                  checked={now.clipboard}
+                  onChange={(clipboard) => set({ clipboard })}
+                />
+                <p className="muted">
+                  The VM also needs a graphical desktop and the SPICE agent: the package spice-vdagent on Linux, or the SPICE
+                  guest tools on Windows. After the VM has started again, turn on Share clipboard in the
+                  Guest menu.
+                </p>
+                <p className="muted">
+                  While this is on, SPICE consoles can't share their clipboard. On a cluster, a VM with a
+                  machine version before 10.1 can't move to another node while it runs.
+                </p>
+              </>
+            ),
+          } satisfies Section,
+        ]),
     // Proxmox VE counts a container's name and DNS as part of its network.
     ...(container
       ? [

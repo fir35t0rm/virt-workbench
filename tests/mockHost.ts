@@ -9,6 +9,7 @@ import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { probeCertificate } from '../src/main/tls.ts';
 
@@ -103,6 +104,10 @@ export interface MockHost {
   failNextTask: string;
   /** Every console opened so far. */
   screens: { vmid: number; node: string; peer: WebSocket }[];
+  /** What each VM has got from the viewers' clipboards. */
+  pasted: { vmid: number; text: string }[];
+  /** What was last copied in each VM. */
+  copied: Map<number, string>;
   /** Every container terminal opened so far, with what was typed and the sizes it was given. */
   terminals: { vmid: number; node: string; peer: WebSocket; typed: string; sizes: string[] }[];
   /** Keys pressed in consoles, as "vmid:key". */
@@ -147,7 +152,7 @@ function settingsOf(mock: MockHost, { vmid }: MockGuest): MockSetting[] {
 
 /** Settings a running guest takes only when it next starts, as with a real host's usual options. */
 const NEED_RESTART = {
-  qemu: ['memory', 'cores', 'sockets', 'agent', 'ostype'],
+  qemu: ['memory', 'cores', 'sockets', 'agent', 'ostype', 'vga'],
   lxc: ['nameserver', 'searchdomain'],
 };
 const DISK = /^(ide|sata|scsi|virtio|mp)\d+$/;
@@ -170,6 +175,7 @@ const SETTING_PRIVILEGES: Record<MockGuest['type'], [RegExp, string][]> = {
   qemu: [
     [/^(memory|balloon)$/, 'VM.Config.Memory'],
     [/^(cores|sockets)$/, 'VM.Config.CPU'],
+    [/^vga$/, 'VM.Config.HWType'],
     [/^(ide|sata|scsi|virtio|unused)\d+$/, 'VM.Config.Disk'],
     [/^net\d+$/, 'VM.Config.Network'],
     [/^(name|ostype|onboot|protection|agent|description)$/, 'VM.Config.Options'],
@@ -279,6 +285,44 @@ function applyWaiting(mock: MockHost, guest: MockGuest): void {
   }
 }
 
+/** What a clipboard message of VNC's extended kind can say. */
+const CUT = { text: 1, caps: 1 << 24, request: 1 << 25, peek: 1 << 26, notify: 1 << 27, provide: 1 << 28 };
+
+function sendCutText(peer: WebSocket, flags: number, body = Buffer.alloc(0)): void {
+  const head = Buffer.alloc(12);
+  head[0] = 3;
+  // A length below zero marks the extended kind.
+  head.writeInt32BE(-(4 + body.length), 4);
+  head.writeUInt32BE(flags, 8);
+  peer.send(Buffer.concat([head, body]));
+}
+
+/** Does what QEMU does with the clipboard, for a VM that asks for each new text straight away. */
+function takeCutText(peer: WebSocket, vmid: number, mock: MockHost, data: Buffer): void {
+  const size = data.readInt32BE(4);
+  if (size >= 0) return void mock.pasted.push({ vmid, text: 'not the extended kind' });
+  const flags = data.readUInt32BE(8);
+  if (flags & CUT.caps) return;
+  if (flags & CUT.notify) sendCutText(peer, CUT.request | CUT.text);
+  if (flags & CUT.provide) {
+    const plain = inflateSync(data.subarray(12, 8 - size));
+    mock.pasted.push({ vmid, text: plain.subarray(4, 4 + plain.readUInt32BE(0)).toString('utf8') });
+  }
+  const copied = mock.copied.get(vmid);
+  if (flags & CUT.request && copied !== undefined) {
+    const text = Buffer.from(copied);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(text.length);
+    sendCutText(peer, CUT.provide | CUT.text, deflateSync(Buffer.concat([length, text])));
+  }
+}
+
+/** Copies text inside a VM, as its user would. */
+export function copyInGuest(mock: MockHost, vmid: number, text: string): void {
+  mock.copied.set(vmid, text);
+  sendCutText(mock.screens.findLast((screen) => screen.vmid === vmid)!.peer, CUT.notify | CUT.text);
+}
+
 /** A tiny VNC server that shows one still picture. Anything but VNC is echoed back. */
 function serveScreen(peer: WebSocket, vmid: number, mock: MockHost): void {
   const { keys, pictures } = mock;
@@ -304,12 +348,15 @@ function serveScreen(peer: WebSocket, vmid: number, mock: MockHost): void {
       peer.send(init);
     } else {
       if (step === 3) {
+        // Text up to any size, and every action, as QEMU says it.
+        sendCutText(peer, CUT.caps | CUT.request | CUT.peek | CUT.notify | CUT.provide | CUT.text, Buffer.alloc(4));
         const update = Buffer.alloc(16);
         update.writeUInt16BE(1, 2);
         update.writeUInt16BE(width, 8);
         update.writeUInt16BE(height, 10);
         peer.send(Buffer.concat([update, pixels]));
       }
+      if (data[0] === 6) takeCutText(peer, vmid, mock, data);
       if (data[0] === 5) mock.pointerEvents++;
       if (data[0] === 4 && data[1] === 1) keys.push(`${vmid}:${String.fromCharCode(data.readUInt32BE(4))}`);
     }
@@ -351,7 +398,7 @@ export async function startMockHost({
   });
   const all = {
     'VM.Audit': 1, 'VM.Console': 1, 'VM.PowerMgmt': 1, 'VM.Config.Memory': 1, 'VM.Config.CPU': 1,
-    'VM.Config.CDROM': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1, 'VM.Config.Disk': 1, 'VM.Snapshot': 1, 'VM.Snapshot.Rollback': 1, 'VM.Backup': 1,
+    'VM.Config.CDROM': 1, 'VM.Config.HWType': 1, 'VM.Config.Network': 1, 'VM.Config.Options': 1, 'VM.Config.Disk': 1, 'VM.Snapshot': 1, 'VM.Snapshot.Rollback': 1, 'VM.Backup': 1,
   };
   const mock: MockHost = {
     target: { host, port },
@@ -415,6 +462,8 @@ export async function startMockHost({
     failNextHotplug: '',
     failNextTask: '',
     screens: [],
+    pasted: [],
+    copied: new Map(),
     terminals: [],
     keys: [],
     pointerEvents: 0,
@@ -576,6 +625,11 @@ export async function startMockHost({
         return reply({ port: '5900', ticket: 'PVEVNC:abc+/=' });
       }
       if (match[3] === 'pending') return reply(settingsOf(mock, found));
+      // The settings that a running guest has now, without those that wait for a restart.
+      if (match[3] === 'config?current=1' && method === 'GET') {
+        const now = settingsOf(mock, found).filter((item) => item.value !== undefined);
+        return reply(Object.fromEntries(now.map(({ key, value }) => [key, value])));
+      }
       if (match[3] === 'config' && method === 'GET') {
         return reply(
           Object.fromEntries(

@@ -54,6 +54,9 @@ const api: AppApi = {
   sendConsole: (id, data) => ipcRenderer.send('console:send', id, data),
   resizeConsole: (id, columns, rows) => ipcRenderer.send('console:resize', id, columns, rows),
   closeConsole: (id) => ipcRenderer.send('console:close', id),
+  shareClipboard: (id, on) => ipcRenderer.invoke('clipboard:share', id, on),
+  readClipboard: (id) => ipcRenderer.invoke('clipboard:read', id),
+  writeClipboard: (id, text) => ipcRenderer.invoke('clipboard:write', id, text),
   onConsoleEvent: (listener) => subscribe('console:event', listener),
   onSessionEnded: (listener) => subscribe('session:ended', listener),
 };

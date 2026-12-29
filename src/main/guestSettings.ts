@@ -111,8 +111,10 @@ function display(text: string): string {
   const { first, options } = parse(text);
   const type = first || options.get('type') || 'std';
   if (type.startsWith('serial')) return `Serial port ${type.slice(6)}`;
-  if (type.startsWith('qxl')) return type === 'qxl' ? 'SPICE' : `SPICE, ${type.slice(3)} screens`;
-  return DISPLAYS[type] ?? type;
+  const name = type.startsWith('qxl')
+    ? type === 'qxl' ? 'SPICE' : `SPICE, ${type.slice(3)} screens`
+    : (DISPLAYS[type] ?? type);
+  return options.get('clipboard') === 'vnc' ? `${name}, clipboard sharing` : name;
 }
 
 /** A device that has its own line in the configuration, or null for anything else. */
@@ -167,6 +169,7 @@ const OPTION_LABELS: Record<string, string> = {
   cores: 'Processors',
   sockets: 'Processors',
   agent: 'Guest agent',
+  vga: 'Display',
   ostype: 'Operating system',
   swap: 'Swap',
   nameserver: 'DNS servers',

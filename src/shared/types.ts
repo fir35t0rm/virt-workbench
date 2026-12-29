@@ -132,6 +132,15 @@ export interface ConsoleGrant {
   id: string;
   /** For the VNC viewer. Null for a container, which opens in a terminal. */
   password: string | null;
+  /** Null if the VM is not set up to share its clipboard. */
+  clipboard: ConsoleClipboard | null;
+}
+
+export interface ConsoleClipboard {
+  /** Whether the user has agreed to share this PC's clipboard with the VM. */
+  shared: boolean;
+  /** Whether the VM's operating system ends lines as Windows does. */
+  windows: boolean;
 }
 
 export type ConsoleEvent =
@@ -219,6 +228,12 @@ export interface AppApi {
   /** Terminals only. */
   resizeConsole(id: string, columns: number, rows: number): void;
   closeConsole(id: string): void;
+  /** Asks the user before it turns sharing on. Gives whether the clipboard is shared afterwards. */
+  shareClipboard(id: string, on: boolean): Promise<boolean>;
+  /** The text on this PC's clipboard. Null if there is none, or if this console does not share it. */
+  readClipboard(id: string): Promise<string | null>;
+  /** Puts text from the VM on this PC's clipboard, if this console shares it. */
+  writeClipboard(id: string, text: string): Promise<void>;
   onConsoleEvent(listener: (event: ConsoleEvent) => void): () => void;
   onSessionEnded(listener: (ended: SessionEnded) => void): () => void;
 }

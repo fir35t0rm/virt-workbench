@@ -20,6 +20,15 @@ export interface RunningApp {
   catchOpenedFiles(): Promise<() => Promise<string[]>>;
   /** Stands in for the question about a link and for the browser. Gives what was asked and opened. */
   catchLinks(answer: 'Open' | 'Cancel'): Promise<() => Promise<{ asked: string[]; opened: string[] }>>;
+  /**
+   * Stands in for this PC's clipboard and for the question about sharing it, so that tests never
+   * touch the real one. `answers` gives the answer to each question in turn.
+   */
+  catchClipboard(...answers: ('Share' | 'Cancel')[]): Promise<{
+    copy(text: string): Promise<void>;
+    text(): Promise<string>;
+    asked(): Promise<string[]>;
+  }>;
   minimize(): Promise<void>;
   isMinimized(): Promise<boolean>;
   /** Starts the app again with the same settings folder, and gives its exit code. */
@@ -115,6 +124,23 @@ export async function startApp(
       }, answer);
       return () => links.jsonValue();
     };
+    const catchClipboard = async (...answers: ('Share' | 'Cancel')[]) => {
+      const stand = await app.evaluateHandle(({ clipboard, dialog }, choices) => {
+        const state = { text: '', asked: [] as string[] };
+        clipboard.readText = async () => state.text;
+        clipboard.writeText = async (text) => void (state.text = text);
+        dialog.showMessageBox = (async (_window: unknown, { message, buttons }: Electron.MessageBoxOptions) => {
+          state.asked.push(message);
+          return { response: buttons!.indexOf(choices.shift() ?? 'Cancel'), checkboxChecked: false };
+        }) as typeof dialog.showMessageBox;
+        return state;
+      }, answers);
+      return {
+        copy: (text: string) => stand.evaluate((state, copied) => void (state.text = copied), text),
+        text: () => stand.evaluate((state) => state.text),
+        asked: () => stand.evaluate((state) => state.asked),
+      };
+    };
     const minimize = () =>
       app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.minimize());
     const isMinimized = () =>
@@ -153,6 +179,7 @@ export async function startApp(
       pressCtrlAlt,
       catchOpenedFiles,
       catchLinks,
+      catchClipboard,
       minimize,
       isMinimized,
       openSecondCopy,

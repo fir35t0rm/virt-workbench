@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -21,6 +22,7 @@ import type { NewSnapshot, SnapshotChoice } from '../shared/snapshots.ts';
 import type {
   CodeKind,
   ConsoleEvent,
+  ConsoleGrant,
   Guest,
   HostCheck,
   Link,
@@ -64,6 +66,8 @@ const SHORTCUTS: Record<string, Shortcut | undefined> = {
   Enter: 'fullScreen',
   Insert: 'ctrlAltDel',
 };
+/** Characters from a VM's clipboard. The host sends no more than this at once. */
+const MOST_COPIED = 1024 * 1024;
 const POWER_ACTIONS: PowerAction[] = ['start', 'shutdown', 'stop', 'reboot'];
 
 let window: BrowserWindow | null = null;
@@ -94,6 +98,8 @@ interface OpenConsole {
   socket: WebSocket | null;
   /** The login line of a container's terminal, or null for a VNC console. */
   login: string | null;
+  /** Null if it cannot share the clipboard. */
+  clipboard: { address: string; guest: Guest; uuid: string } | null;
 }
 const consoles = new Map<string, OpenConsole>();
 
@@ -186,6 +192,38 @@ function requireGuest(server: Server, vmid: number): Guest {
   const guest = server.guests.find((item) => item.vmid === vmid);
   if (!guest) throw new Error('That guest is no longer listed. Refresh and try again.');
   return guest;
+}
+
+/** Whether the user has agreed to share this PC's clipboard with a console's VM. */
+function sharesClipboard(id: string): boolean {
+  const entry = consoles.get(id)?.clipboard;
+  return Boolean(entry && settings.sharesClipboard(entry.address, entry.guest.vmid, entry.uuid));
+}
+
+/** Asks here rather than in the screens, so that only the user can turn sharing on. */
+async function shareClipboard(id: string, on: boolean): Promise<boolean> {
+  const entry = consoles.get(id)?.clipboard;
+  if (!entry || !window) return false;
+  const { address, guest, uuid } = entry;
+  if (on && !sharesClipboard(id)) {
+    const { response } = await dialog.showMessageBox(window, {
+      type: 'question',
+      title: app.getName(),
+      message: `Share this computer's clipboard with ${guest.vmid} ${guest.name}?`,
+      detail:
+        'When you use its console, the VM gets the text that you last copied on this computer, even if it is a password. ' +
+        'So does anyone else who has its console open. Text copied in the VM replaces what is on your clipboard.\n\n' +
+        'Only share it with a VM that you trust. The app remembers this for this VM until you turn it off.',
+      buttons: ['Share', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    // The console can close while the question is open.
+    if (response !== 0 || !consoles.has(id)) return false;
+  }
+  if (on !== sharesClipboard(id)) settings.setClipboard(address, guest.vmid, on ? uuid : null);
+  return on;
 }
 
 function connectConsole(id: string): void {
@@ -436,17 +474,42 @@ function registerHandlers(): void {
     await server.client.stopBackup(requireGuest(server, vmid));
   });
 
-  handleResult('console:open', async (address: string, vmid: number) => {
+  handleResult('console:open', async (address: string, vmid: number): Promise<ConsoleGrant> => {
     const server = requireServer(address);
     const owner = server.client;
     const guest = requireGuest(server, vmid);
     const terminal = guest.type === 'lxc' ? await owner.requestTerminal(guest) : null;
-    const vnc = terminal ? null : await owner.requestVnc(guest);
+    const [vnc, support] = terminal
+      ? [null, null]
+      : await Promise.all([owner.requestVnc(guest), owner.clipboard(guest)]);
     if (servers.get(address) !== server) throw new Error('The session has ended.');
     const id = randomUUID();
     const { url } = (terminal ?? vnc)!;
-    consoles.set(id, { owner, url, socket: null, login: terminal?.login ?? null });
-    return { id, password: vnc?.password ?? null };
+    consoles.set(id, {
+      owner,
+      url,
+      socket: null,
+      login: terminal?.login ?? null,
+      clipboard: support && { address, guest, uuid: support.uuid },
+    });
+    return {
+      id,
+      password: vnc?.password ?? null,
+      clipboard: support && { shared: sharesClipboard(id), windows: support.windows },
+    };
+  });
+
+  handle('clipboard:share', (id: string, on: boolean) => shareClipboard(id, on === true));
+  handle('clipboard:read', async (id: string) => {
+    if (!sharesClipboard(id)) return null;
+    // Something other than text is on it, or another program is using it.
+    const copied = await clipboard.readText().catch(() => '');
+    return copied.replaceAll('\r\n', '\n') || null;
+  });
+  handle('clipboard:write', async (id: string, copied: string) => {
+    if (!sharesClipboard(id) || typeof copied !== 'string' || copied.length > MOST_COPIED) return;
+    const lines = process.platform === 'win32' ? copied.replace(/\r?\n/g, '\r\n') : copied;
+    await clipboard.writeText(lines).catch(() => {});
   });
 
   listen('console:connect', (id: string) => connectConsole(id));
@@ -556,8 +619,8 @@ app.on('second-instance', () => {
 
 void app.whenReady().then(() => {
   if (!isOnlyCopy || stopIfNotSandboxed()) return;
-  // The screens need no browser permissions. This also keeps the console away
-  // from the PC's clipboard until the app offers that as a choice.
+  // The screens need no browser permissions. This also keeps them away from the PC's clipboard, which
+  // they only reach through this process, for a VM that the user has chosen to share it with.
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, done) => done(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   Menu.setApplicationMenu(null);

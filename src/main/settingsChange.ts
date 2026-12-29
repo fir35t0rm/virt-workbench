@@ -58,6 +58,14 @@ function imageOf(key: string, value: string): string | null {
   return first || (options.get('file') ?? 'none');
 }
 
+/** Whether consoles can share the clipboard. Null if the display cannot do it, as the host sees it. */
+function clipboardOf(config: ConfigReply): boolean | null {
+  const { first, options } = parse(text(config, 'vga'));
+  const display = first || (options.get('type') ?? 'std');
+  if (!/^(std|cirrus|vmware|virtio|qxl)/.test(display)) return null;
+  return options.get('clipboard') === 'vnc';
+}
+
 /** The names of the disks a virtual machine starts from. */
 function startsFrom(config: ConfigReply): string[] {
   const order = parse(text(config, 'boot')).options.get('order');
@@ -142,6 +150,7 @@ export function readEditable(type: Guest['type'], config: ConfigReply): Editable
     system: container ? null : text(config, 'ostype') || 'other',
     startAtBoot: isOn(text(config, 'onboot')),
     guestAgent: container ? null : agentIsOn(text(config, 'agent')),
+    clipboard: container ? null : clipboardOf(config),
     dnsServers: container ? text(config, 'nameserver') : null,
     searchDomains: container ? text(config, 'searchdomain') : null,
     protection: isOn(text(config, 'protection')),
@@ -282,7 +291,7 @@ export function buildChange(
   const form: Record<string, string> = {};
   const removed: string[] = [];
   // A part that this kind of guest does not have is null.
-  for (const key of ['swap', 'sockets', 'system', 'guestAgent', 'dnsServers', 'searchDomains'] as const) {
+  for (const key of ['swap', 'sockets', 'system', 'guestAgent', 'clipboard', 'dnsServers', 'searchDomains'] as const) {
     if (change[key] !== undefined && now[key] === null) throw new Error('This guest has no such setting.');
   }
   if (change.leastMemory !== undefined && type === 'lxc') throw new Error('This guest has no such setting.');
@@ -395,6 +404,14 @@ export function buildChange(
     // Written as "1,fstrim_cloned_disks=1" or "enabled=1,...". The other options stay.
     const rest = first === '' || /^(enabled=)?\w+$/.test(first) ? others : [first, ...others];
     form.agent = [flag(change.guestAgent === true), ...rest.filter((part) => !part.startsWith('enabled='))].join(',');
+  }
+  if (change.clipboard !== undefined && change.clipboard !== now.clipboard) {
+    const before = text(config, 'vga');
+    const value = before
+      ? withOption(before, 'clipboard', change.clipboard === true ? 'vnc' : null)
+      : 'clipboard=vnc';
+    if (value) form.vga = value;
+    else removed.push('vga');
   }
   const lists = [
     ['nameserver', change.dnsServers, now.dnsServers, (part: string) => isIPv4(part) || isIPv6(part), 'Enter DNS servers as IP addresses, separated by spaces.'],

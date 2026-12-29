@@ -7,6 +7,7 @@ export const EDIT_PRIVILEGES = {
   disk: 'VM.Config.Disk',
   cd: 'VM.Config.CDROM',
   network: 'VM.Config.Network',
+  display: 'VM.Config.HWType',
   options: 'VM.Config.Options',
 } as const;
 
@@ -125,6 +126,11 @@ export interface EditableSettings {
   startAtBoot: boolean;
   /** Null for a container. */
   guestAgent: boolean | null;
+  /**
+   * Whether the VM is set up to share its clipboard with VNC consoles. Null for a container, or for a
+   * VM without a screen that can do it.
+   */
+  clipboard: boolean | null;
   /** Separated by spaces, and empty to use the host's. Null for a virtual machine. */
   dnsServers: string | null;
   searchDomains: string | null;

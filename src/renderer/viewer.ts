@@ -8,9 +8,13 @@ export interface Viewer {
   setPreview(on: boolean): void;
   /** Missing for terminals. */
   sendCtrlAltDel?(): void;
+  /** Missing if the guest is not set up to share its clipboard with this kind of console. */
+  shareClipboard?(on: boolean): void;
 }
 
 export interface ViewerEvents {
   onConnect(): void;
   onClose(reason: string): void;
+  /** Says whether the text on this PC's clipboard is too long for the guest. */
+  onTooLong(tooLong: boolean): void;
 }

@@ -22,12 +22,13 @@ Virt Workbench is a desktop app for working with the virtual machines (VMs) and 
 - Keeps the list of guests and their status up to date, with a filter to find one quickly
 - Shows a guest's settings, whether it is on or off
 - Goes full screen, and sends Ctrl+Alt+Del to a VM
+- Copies and pastes text between your computer and a VM, if you turn that on
 - Signs in with your Proxmox VE user name and password, including accounts from a directory such as Active Directory
 - Supports authenticator app codes and recovery keys
 - Signs you out when you stop using it
 - Has light and dark modes
 
-**Not available yet:** SPICE consoles, changing VM settings, snapshots and backups. Security keys (WebAuthn) and single sign-on (OpenID Connect) are not supported. PVE Cluster Environments and Proxmox Datacenter Manager platforms have not been tested. 
+**Not available yet:** SPICE consoles, moving disks to another storage, and restoring backups. Security keys (WebAuthn) and single sign-on (OpenID Connect) are not supported. PVE Cluster Environments and Proxmox Datacenter Manager platforms have not been tested. 
 
 ## What you need
 
@@ -191,7 +192,20 @@ Containers open as a text terminal:
 | Ctrl+Shift+C | Copy the selected text from a container |
 | Ctrl+Shift+V | Paste into a container |
 
-Copy and paste between your computer and a VM is not available yet.
+### Copy and paste with a VM
+
+This works for text only, and it is off until you turn it on. The VM needs a graphical desktop, so it doesn't work with a server that shows only a text login. Set the VM up once:
+
+1. Install the SPICE agent in the VM. On Debian and Ubuntu, run `sudo apt install spice-vdagent`. On Windows, install the [SPICE guest tools](https://www.spice-space.org/download.html).
+2. In the app, right-click the VM and select **Settings**, then **Display**. Tick **Let consoles share their clipboard with this VM** and save.
+3. Shut the VM down and start it again. Restarting from inside the VM is not enough.
+4. Open its console, then select **Guest > Share clipboard** and confirm.
+
+After that, the VM gets the text you last copied when you go to its console. Text that you copy in the VM goes to your computer. "Clipboard shared" shows above the screen while this is on.
+
+**Only turn this on for a VM you trust.** The VM gets whatever text you last copied, even if it is a password. Anyone else who has the VM's console open at the same time can get it too.
+
+The app remembers your choice for each VM. To stop sharing, select **Guest > Share clipboard** again. The app doesn't share texts over 512 KB, and tells you when that happens.
 
 ### Automatic sign-out
 
@@ -220,6 +234,7 @@ To change a guest's settings, it also needs the ones for the parts you want to c
 | `VM.Config.Disk` | Disks. To add, enlarge or delete one, it also needs `Datastore.AllocateSpace` on their storage |
 | `VM.Config.CDROM` | A VM's CD/DVD image. To see ISO images, it also needs `Datastore.Audit` on their storage |
 | `VM.Config.Network` | Network adapters, and a container's host name and DNS. For an adapter, it also needs `SDN.Use` on the bridge, such as `/sdn/zones/localnetwork/vmbr0` |
+| `VM.Config.HWType` | A VM's display, which has the setting for copy and paste. In Proxmox VE, it also covers other hardware options, such as the machine type |
 | `VM.Config.Options` | Start at boot, protection and notes, and a VM's name, operating system and guest agent |
 
 To use snapshots and backups, it needs these:
@@ -242,7 +257,7 @@ pveum acl modify /vms/101 --users jsmith@pve --roles VirtWorkbenchUser
 To let them change the settings of guest 102 too, with ISO images from the storage `local`, disks on `local-lvm` and the bridge `vmbr0`:
 
 ```bash
-pveum role add VirtWorkbenchEdit -privs "VM.Audit VM.Console VM.PowerMgmt VM.Config.Memory VM.Config.CPU VM.Config.Disk VM.Config.CDROM VM.Config.Network VM.Config.Options"
+pveum role add VirtWorkbenchEdit -privs "VM.Audit VM.Console VM.PowerMgmt VM.Config.Memory VM.Config.CPU VM.Config.Disk VM.Config.CDROM VM.Config.Network VM.Config.HWType VM.Config.Options"
 pveum role add VirtWorkbenchISO -privs "Datastore.Audit"
 pveum role add VirtWorkbenchDisk -privs "Datastore.AllocateSpace"
 pveum role add VirtWorkbenchNet -privs "SDN.Use"
@@ -261,7 +276,8 @@ Avoid using `root@pam` for everyday work.
 ## Security
 
 - Passwords, codes and sign-in tickets are never saved to disk.
-- The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember this server and my user name**. **Remove from sidebar** deletes everything it has saved about that server.
+- The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember this server and my user name**. It also saves which VMs you share your clipboard with. **Remove from sidebar** deletes everything it has saved about that server.
+- A VM can't reach your computer's clipboard until you turn on **Share clipboard** for it and confirm. It then gets text only when you go to its console.
 - It sends nothing to a server until it has verified the certificate or you have accepted its fingerprint. It warns you if an accepted certificate changes later.
 - It verifies certificates against its own built-in list of public certificate authorities, not your computer's list. If your organisation runs its own authority, you will be asked to check the fingerprint, even if your web browser accepts the certificate.
 

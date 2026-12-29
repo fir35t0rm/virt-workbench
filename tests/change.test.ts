@@ -308,7 +308,7 @@ after(() => {
 
 test('saves to the right guest, once, with the digest it read', async () => {
   const guest = (await client.guests()).find((item) => item.vmid === 101)!;
-  assert.deepEqual(guest.canEdit, ['memory', 'processor', 'disk', 'cd', 'network', 'options']);
+  assert.deepEqual(guest.canEdit, ['memory', 'processor', 'disk', 'cd', 'network', 'display', 'options']);
   const { digest } = await client.editable(guest);
   mock.seen.length = 0;
   assert.deepEqual(await client.change(guest, digest, { memory: 2048, protection: true }), ['Memory']);
@@ -375,4 +375,25 @@ test('enlarges first and adds last, each with the newest digest', async () => {
   mock.seen.length = 0;
   await assert.rejects(client.change(guest, after.digest, { disks: { scsi0: 50 }, cores: 0 }), /Cores must be/);
   assert.equal(mock.seen.some((item) => item.method !== 'GET'), false);
+});
+
+test('sets clipboard sharing, and keeps the rest of the display', () => {
+  const vga = (value?: string) => ({ digest: 'd', ...(value !== undefined && { vga: value }) });
+  const cases: [string | undefined, boolean, Record<string, string>][] = [
+    [undefined, true, { vga: 'clipboard=vnc' }],
+    ['clipboard=vnc', false, { delete: 'vga' }],
+    ['virtio,memory=32', true, { vga: 'virtio,memory=32,clipboard=vnc' }],
+    ['virtio,clipboard=vnc,memory=32', false, { vga: 'virtio,memory=32' }],
+    ['type=qxl', true, { vga: 'type=qxl,clipboard=vnc' }],
+    ['std,clipboard=vnc', true, {}],
+    [undefined, false, {}],
+  ];
+  for (const [before, on, expected] of cases) {
+    assert.deepEqual(buildChange('qemu', vga(before), { clipboard: on }), expected, `${before} to ${on}`);
+  }
+  for (const value of ['serial0', 'none', 'type=serial1']) {
+    assert.equal(readEditable('qemu', vga(value)).clipboard, null, value);
+    assert.throws(() => buildChange('qemu', vga(value), { clipboard: true }), /no such setting/, value);
+  }
+  assert.throws(() => buildChange('lxc', vga(), { clipboard: true }), /no such setting/);
 });

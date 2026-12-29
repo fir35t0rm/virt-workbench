@@ -361,6 +361,17 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
   const consoleShown = activeKey !== null && !consoleViewProblem && !consoleHidden[activeKey];
   const toggleConsole = () => activeKey !== null && showConsole(activeKey, !consoleShown);
 
+  const noConsole = activeConsole
+    ? ''
+    : consoleShown || consoleViewProblem
+      ? 'No console is connected in this tab.'
+      : 'Show the console first.';
+  const clipboardProblem = activeConsole?.clipboard
+    ? ''
+    : active?.type === 'lxc'
+      ? 'Containers do not need this. Copy with Ctrl+Shift+C and paste with Ctrl+Shift+V.'
+      : 'Turn on clipboard sharing under Display in the VM\'s settings first. Then shut it down and start it.';
+
   const menus = [
     {
       label: 'File',
@@ -422,16 +433,16 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
         ...powerItems(active),
         {
           label: 'Send Ctrl+Alt+Del',
-          problem: !activeConsole
-            ? consoleShown || consoleViewProblem
-              ? 'No console is connected in this tab.'
-              : 'Show the console first.'
-            : activeConsole.sendCtrlAltDel
-              ? ''
-              : 'This is only for virtual machines.',
+          problem: noConsole || (activeConsole?.sendCtrlAltDel ? '' : 'This is only for virtual machines.'),
           shortcut: 'Ctrl+Alt+Ins',
           separated: true,
           onSelect: () => activeConsole?.sendCtrlAltDel?.(),
+        },
+        {
+          label: 'Share clipboard',
+          problem: noConsole || clipboardProblem,
+          checked: activeConsole?.clipboard?.shared === true,
+          onSelect: () => activeConsole?.clipboard?.share(!activeConsole.clipboard.shared),
         },
         snapshotsItem(active),
         backupsItem(active),

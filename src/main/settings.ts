@@ -8,6 +8,11 @@ export interface HostSettings {
   username?: string;
   /** SHA-256 fingerprint of an untrusted certificate the user accepted. */
   pin?: string;
+  /**
+   * The VMs that may share this PC's clipboard: the UUID of each by its number. A number can be used
+   * again for another VM, which must not take over the user's choice.
+   */
+  clipboard?: Record<string, string>;
 }
 
 interface SettingsFile {
@@ -71,6 +76,21 @@ export class Settings {
   update(address: string, changes: HostSettings): void {
     this.#data.hosts[address] = { ...this.#data.hosts[address], ...changes };
     this.#data.lastHost = address;
+    this.#save();
+  }
+
+  sharesClipboard(address: string, vmid: number, uuid: string): boolean {
+    return this.#data.hosts[address]?.clipboard?.[vmid] === uuid;
+  }
+
+  /** Null stops sharing. */
+  setClipboard(address: string, vmid: number, uuid: string | null): void {
+    const host = this.#data.hosts[address] ?? {};
+    const { [vmid]: _old, ...others } = host.clipboard ?? {};
+    this.#data.hosts[address] = {
+      ...host,
+      clipboard: uuid === null ? others : { ...others, [vmid]: uuid },
+    };
     this.#save();
   }
 

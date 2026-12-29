@@ -1,4 +1,6 @@
 import RFB from '@novnc/novnc';
+import type { ConsoleClipboard } from '../shared/types.ts';
+import { linkClipboard } from './clipboardLink.ts';
 import { ConsoleChannel } from './consoleChannel.ts';
 import type { Viewer, ViewerEvents } from './viewer.ts';
 
@@ -7,6 +9,7 @@ export function openVnc(
   container: HTMLElement,
   id: string,
   password: string,
+  clipboard: ConsoleClipboard | null,
   scale: boolean,
   preview: boolean,
   events: ViewerEvents,
@@ -24,6 +27,7 @@ export function openVnc(
   };
   show(preview);
   rfb.background = 'transparent';
+  const link = clipboard && linkClipboard(rfb, container, id, clipboard, events.onTooLong);
 
   // noVNC has set its own handler by now. Wrap it to keep the reason.
   const handleClose = channel.onclose;
@@ -37,6 +41,7 @@ export function openVnc(
   rfb.addEventListener('connect', () => events.onConnect());
   rfb.addEventListener('disconnect', (event) => {
     open = false;
+    link?.close();
     events.onClose(
       closeReason ||
         (event.detail.clean ? 'The host closed the console.' : 'The connection was lost.'),
@@ -47,6 +52,7 @@ export function openVnc(
   return {
     focus: () => rfb.focus(),
     close: () => {
+      link?.close();
       if (open) rfb.disconnect();
     },
     setScale: (on) => {
@@ -55,5 +61,6 @@ export function openVnc(
     },
     setPreview: show,
     sendCtrlAltDel: () => rfb.sendCtrlAltDel(),
+    shareClipboard: link ? link.share : undefined,
   };
 }

@@ -59,6 +59,8 @@ The only thing added to the draft after it was finished is the line at the top t
 | 28 Dec 2026 | A container's new disk is included in backups unless the user turns that off | Proxmox VE leaves extra disks out of a container's backups by default, which is easy to miss |
 | 28 Dec 2026 | Removing a disk takes two steps: detach it, which keeps its data, then delete it. The app does not detach the disk a guest starts from | A detached disk can be attached again. Proxmox VE takes a detached disk out of a VM's start order and does not put it back, so the VM would not start |
 | 28 Dec 2026 | A warning that names the disks a backup leaves out | Proxmox VE leaves out a container's extra disks unless told otherwise, and says so only in the log |
+| 29 Dec 2026 | Clipboard sharing with VMs, for text. The user turns it on for each VM, and the app asks first. A VM gets the text only when the user goes to its console | VMware Workstation Pro shares it in the same way, but has it on from the start. The draft wants it off until the user turns it on |
+| 29 Dec 2026 | The clipboard choice belongs to the VM's own UUID, not just its number | Proxmox VE can give the number of a deleted VM to a new one, which should not get the clipboard |
 
 ## Not considered in the draft
 
@@ -83,6 +85,5 @@ The only thing added to the draft after it was finished is the line at the top t
 | Move disks to another storage, change tags and boot order, and add or remove other devices | F6 to F8 |
 | Restoring and deleting backups | An open question in the draft. The app does neither for now |
 | Logs of tasks other than backups | F13. The app waits for them and shows errors, but not the log |
-| Clipboard sharing with VMs | Further security requirements |
 | Independent security review | Further security requirements |
 | Export and import of VMs, and OpenID Connect sign-in | Planned for after the first release |

@@ -19,7 +19,7 @@ import type {
 } from '../shared/types.ts';
 import { formatAddress, type HostTarget } from './address.ts';
 import { buildBackup, disksLeftOut, readBackup, readPercent, type BackupReply, type StorageReply } from './backups.ts';
-import { describeSettings, labelSetting, type PendingItem } from './guestSettings.ts';
+import { describeSettings, labelSetting, parse, type PendingItem } from './guestSettings.ts';
 import { hasPrivilege, type PermissionMap } from './permissions.ts';
 import { buildChange, buildResizes, ISO_IMAGE, readEditable, type ConfigReply } from './settingsChange.ts';
 import { buildSnapshot, checkNotes, readSnapshots, type SnapshotReply } from './snapshots.ts';
@@ -104,6 +104,13 @@ export interface TerminalGrant {
 export interface VncGrant {
   url: string;
   password: string;
+}
+
+export interface GuestClipboard {
+  /** Tells the VM from another one that gets its number later. */
+  uuid: string;
+  /** Whether its operating system is Windows. */
+  windows: boolean;
 }
 
 export class PveClient {
@@ -239,10 +246,10 @@ export class PveClient {
         canRevert: ['VM.Snapshot', 'VM.Snapshot.Rollback'].some((privilege) =>
           hasPrivilege(permissions, `/vms/${item.vmid}`, privilege),
         ),
-        // Containers have no CD/DVD drive.
+        // Containers have no CD/DVD drive and no display.
         canEdit: (Object.keys(EDIT_PRIVILEGES) as EditPart[]).filter(
           (part) =>
-            !(part === 'cd' && item.type === 'lxc') &&
+            !(item.type === 'lxc' && (part === 'cd' || part === 'display')) &&
             hasPrivilege(permissions, `/vms/${item.vmid}`, EDIT_PRIVILEGES[part]),
         ),
       }))
@@ -614,6 +621,16 @@ export class PveClient {
       websocket: '1',
     });
     return { url: this.#consoleUrl(base, reply), password: reply.password ?? reply.ticket };
+  }
+
+  /** What the app must know to share the clipboard with a running VM. Null if the VM is not set up for it. */
+  async clipboard(guest: Pick<Guest, 'node' | 'vmid'>): Promise<GuestClipboard | null> {
+    const path = `/nodes/${encodeURIComponent(guest.node)}/qemu/${guest.vmid}/config?current=1`;
+    // The console works without it, so a failure must not stop that.
+    const config = await this.#request<ConfigReply>('GET', path).catch((): ConfigReply => ({}));
+    const option = (key: string, name: string) => parse(String(config[key] ?? '')).options.get(name);
+    if (option('vga', 'clipboard') !== 'vnc') return null;
+    return { uuid: option('smbios1', 'uuid') ?? '', windows: String(config.ostype ?? '').startsWith('w') };
   }
 
   /** The same for a container's text console. */
