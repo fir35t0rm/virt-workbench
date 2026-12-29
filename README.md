@@ -1,6 +1,12 @@
-# <img src="build/icon.png" alt="" width="40" height="40" align="center"> Virt Workbench
+<div align="center">
+
+<img src="build/icon.png" alt="" width="128" height="128">
+
+# Virt Workbench
 
 **for Proxmox Virtual Environment**
+
+</div>
 
 Virt Workbench is a desktop app for working with the virtual machines (VMs) and containers on your Proxmox VE servers. It lists them in a sidebar and opens their consoles in tabs, much like VMware Workstation Pro.
 
