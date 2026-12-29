@@ -84,7 +84,7 @@ The only thing added to the draft after it was finished is the line at the top t
 | Item | Draft section |
 | --- | --- |
 | Sort the lists | Listings |
-| SPICE consoles | Console viewer selection |
+| SPICE consoles. Left for a later version on 29 Dec 2026, because copy and paste works without them | Console viewer selection |
 | Move disks to another storage, change tags and boot order, and add or remove other devices | F6 to F8 |
 | Restoring and deleting backups | An open question in the draft. The app does neither for now |
 | Logs of tasks other than backups | F13. The app waits for them and shows errors, but not the log |

@@ -22,7 +22,7 @@ Virt Workbench is a desktop app for working with the virtual machines (VMs) and 
 - Keeps the list of guests and their status up to date, with a filter to find one quickly
 - Shows a guest's settings, whether it is on or off
 - Goes full screen, and sends Ctrl+Alt+Del to a VM
-- Copies and pastes text between your computer and a VM, if you turn that on
+- Copies and pastes text between your computer and your guests. Copying from a VM needs some setup
 - Signs in with your Proxmox VE user name and password, including accounts from a directory such as Active Directory
 - Supports authenticator app codes and recovery keys
 - Signs you out when you stop using it
