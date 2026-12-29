@@ -24,7 +24,7 @@ const ROWS: [number, string, string][] = [
   [0x2b, '\\zxcvbnm,./', '|ZXCVBNM<>?'],
   [0x39, ' ', ' '],
 ];
-const [SHIFT, CONTROL, INSERT] = [0x2a, 0x1d, 0xd2];
+const [SHIFT, CONTROL, INSERT, CAPS] = [0x2a, 0x1d, 0xd2, 0x3a];
 
 /** What the VM's own keyboard driver makes of the keys. */
 function typedIn(vmid: number): string {
@@ -40,6 +40,24 @@ function typedIn(vmid: number): string {
   }
   assert.equal(shift, false, 'Shift is up at the end');
   return text;
+}
+
+/**
+ * Without the Ctrl and Shift that the user held before the typing began, and the Caps Lock that
+ * noVNC pressed to make the VM's the same as this PC's.
+ */
+function typedIn104(): string {
+  const first = mock.places.findIndex(({ place, down }) => down && ![CONTROL, SHIFT, CAPS].includes(place));
+  const from = first > 0 && mock.places[first - 1]!.place === SHIFT && mock.places[first - 1]!.down ? first - 1 : first;
+  const all = mock.places;
+  mock.places = first < 0 ? [] : all.slice(from);
+  const held = all.slice(0, Math.max(from, 0)).reduce((keys, { place, down }) => (down ? keys.add(place) : (keys.delete(place), keys)), new Set<number>());
+  assert.deepEqual([...held], [], 'nothing is held when the typing begins');
+  try {
+    return typedIn(104);
+  } finally {
+    mock.places = all;
+  }
 }
 
 async function open(vmid: number): Promise<void> {
@@ -214,6 +232,62 @@ test('pastes a single line without a question once the clipboard is shared', asy
   await page.waitForTimeout(300);
   assert.match(await pc.detail(), /with Enter pressed once/);
   assert.deepEqual(mock.places, []);
+});
+
+test('the keys work in a VM as in a container', async () => {
+  const asked = (await pc.asked()).length;
+  await open(101);
+  await panel(101).locator('canvas').click();
+  await page.waitForTimeout(300);
+  mock.places.length = 0;
+  await running.pressCtrlShift('C');
+  await until(() => mock.places.some(({ place, down }) => place === INSERT && down), 'the VM is told to copy');
+  // Neither Shift, which would make it another key, nor the C reaches the VM.
+  const held = new Set<number>();
+  for (const { place, down } of mock.places) {
+    if (place === INSERT && down) assert.deepEqual([...held], [CONTROL]);
+    if (down) held.add(place);
+    else held.delete(place);
+  }
+  assert.deepEqual([...held], []);
+  assert.ok(!mock.places.some(({ place }) => place === 0x2e));
+  copyInGuest(mock, 101, 'by key');
+  await until(async () => (await pc.text()) === 'by key', 'the text reaches this PC');
+
+  // The user has not agreed to share the clipboard with this one.
+  await open(104);
+  await panel(104).locator('canvas').click();
+  mock.places.length = 0;
+  await pc.copy('Pasted by key');
+  await running.pressCtrlShift('V');
+  await until(() => typedIn104().endsWith('key'), 'the text is typed');
+  assert.equal(typedIn104(), 'Pasted by key');
+  await pasting(104).waitFor({ state: 'detached' });
+  await running.pressCtrlShift('C');
+  await panel(104).getByText('To copy from this VM, set up Share clipboard').waitFor();
+  await running.picture('copy-key-hint');
+  assert.equal((await pc.asked()).length, asked, 'the user pressed the keys, so there is no question');
+
+  await pc.copy('two\nlines');
+  await running.pressCtrlShift('V');
+  await until(async () => (await pc.asked()).length > asked, 'the question about several lines');
+});
+
+test('the keys go to the VM if the user wants that', async () => {
+  await page.getByRole('menuitem', { name: 'File', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Preferences' }).click();
+  await page.locator('[name=vmCopyKeys]').uncheck();
+  await running.picture('preferences-keys');
+  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  await panel(104).locator('canvas').click();
+  mock.places.length = 0;
+  await running.pressCtrlShift('V');
+  await until(() => mock.places.some(({ place }) => place === 0x2f), 'the V reaches the VM');
+  assert.equal(await pasting(104).count(), 0);
+
+  // A press only counts for a moment, so later requests for the text ask again.
+  await page.waitForTimeout(500);
 });
 
 const inContainer = async (name: string) => {

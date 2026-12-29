@@ -373,7 +373,9 @@ function serveScreen(peer: WebSocket, vmid: number, mock: MockHost): void {
       if (data[0] === 6) takeCutText(peer, vmid, mock, data);
       if (data[0] === 5) mock.pointerEvents++;
       if (data[0] === 255 && data[1] === 0) {
-        mock.places.push({ vmid, place: data.readUInt32BE(8), down: data[3] === 1, at: performance.now() });
+        const [place, down] = [data.readUInt32BE(8), data[3] === 1];
+        mock.places.push({ vmid, place, down, at: performance.now() });
+        if (place === 0x3a && down) mock.capsLock.set(vmid, !mock.capsLock.get(vmid));
       }
       if (data[0] === 4 && data[1] === 1) keys.push(`${vmid}:${String.fromCharCode(data.readUInt32BE(4))}`);
     }

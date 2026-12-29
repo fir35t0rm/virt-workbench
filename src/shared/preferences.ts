@@ -10,4 +10,6 @@ export const DEFAULT_THEME: Theme = 'system';
 export interface Preferences {
   idleMinutes: number;
   theme: Theme;
+  /** Whether Ctrl+Shift+C and Ctrl+Shift+V copy and paste in a VM's console, or go to the VM. */
+  vmCopyKeys: boolean;
 }

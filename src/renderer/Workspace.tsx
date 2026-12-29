@@ -94,6 +94,10 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
   const [aboutOpen, setAboutOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
+  const [copyKeys, setCopyKeys] = useState(true);
+  useEffect(() => {
+    if (!preferencesOpen) void window.api.preferences().then(({ vmCopyKeys }) => setCopyKeys(vmCopyKeys));
+  }, [preferencesOpen]);
   const [sidebar, setSidebar] = useState(true);
   /** Kept here, because the sidebar goes away in full screen. */
   const [filter, setFilter] = useState('');
@@ -450,13 +454,13 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
         {
           label: `Copy from ${isContainer ? 'container' : 'VM'}`,
           problem: noConsole || (activeConsole?.copy ? '' : clipboardProblem || 'Turn on Share clipboard first.'),
-          shortcut: isContainer ? 'Ctrl+Shift+C' : undefined,
+          shortcut: isContainer || copyKeys ? 'Ctrl+Shift+C' : undefined,
           onSelect: () => activeConsole?.copy?.(),
         },
         {
           label: `Paste into ${isContainer ? 'container' : 'VM'}`,
           problem: noConsole || (activeConsole?.paste ? '' : 'The app is still pasting.'),
-          shortcut: isContainer ? 'Ctrl+Shift+V' : undefined,
+          shortcut: isContainer || copyKeys ? 'Ctrl+Shift+V' : undefined,
           onSelect: () => activeConsole?.paste?.(),
         },
         snapshotsItem(active),
@@ -613,6 +617,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
                     active={key === activeKey}
                     enterCount={enterCount}
                     scale={scale}
+                    copyKeys={copyKeys}
                     // Full screen is for using the guest.
                     preview={!fullScreen && consoleHidden[key] === true}
                     onShowConsole={() => showConsole(key, true)}

@@ -228,10 +228,17 @@ async function shareClipboard(id: string, on: boolean): Promise<boolean> {
   return on;
 }
 
+/** When the user last pressed Ctrl+Shift+V. The screens can't make this up. */
+let pastePressed = -Infinity;
+/** The screens ask for the text well within this time after the keys. */
+const PRESS_MS = 400;
+
 /** Reads the clipboard for pasting it in a guest, once. As above, only the user can allow that. */
 async function pasteText(id: string): Promise<string | null> {
   const guest = consoles.get(id)?.guest;
   if (!guest || !window) return null;
+  const pressed = performance.now() - pastePressed < PRESS_MS;
+  pastePressed = -Infinity;
   const container = guest.type === 'lxc';
   const copied = (await clipboard.readText().catch(() => '')).replace(/\r\n?/g, '\n');
   // A terminal takes any text. A VM gets it as key presses.
@@ -241,14 +248,21 @@ async function pasteText(id: string): Promise<string | null> {
       type: 'info',
       title: app.getName(),
       message: 'The app can\'t paste this',
-      detail: copied && !container ? `${problem}\n\nTo copy it another way, use Share clipboard in the Guest menu.` : problem,
+      detail:
+        copied && !container
+          ? `${problem}\n\n${
+              sharesClipboard(id)
+                ? "The VM's clipboard is shared, so paste with the VM's own keys instead, such as Ctrl+V."
+                : 'To copy it another way, use Share clipboard in the Guest menu.'
+            }`
+          : problem,
       buttons: ['OK'],
       noLink: true,
     });
     return null;
   }
   const lines = copied.split('\n').length;
-  if (lines === 1 && sharesClipboard(id)) return copied;
+  if (lines === 1 && (pressed || sharesClipboard(id))) return copied;
   const { response } = await dialog.showMessageBox(window, {
     type: 'question',
     title: app.getName(),
@@ -382,8 +396,10 @@ function registerHandlers(): void {
   handle('app:preferences', (): Preferences => ({
     idleMinutes: settings.idleMinutes,
     theme: settings.theme,
+    vmCopyKeys: settings.vmCopyKeys,
   }));
-  handle('app:setPreferences', ({ idleMinutes, theme }: Preferences) => {
+  handle('app:setPreferences', ({ idleMinutes, theme, vmCopyKeys }: Preferences) => {
+    settings.vmCopyKeys = vmCopyKeys === true;
     if (IDLE_CHOICES.includes(idleMinutes)) settings.idleMinutes = idleMinutes;
     if (THEMES.includes(theme)) {
       settings.theme = theme;
@@ -605,6 +621,9 @@ function createWindow(): void {
   window.webContents.on('input-event', () => idle.activity());
   // Caught here because a console would otherwise pass every key to its guest.
   window.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.control && input.shift && !input.alt && input.code === 'KeyV') {
+      pastePressed = performance.now();
+    }
     const shortcut = input.control && input.alt ? SHORTCUTS[input.key] : undefined;
     if (!shortcut) return;
     event.preventDefault();

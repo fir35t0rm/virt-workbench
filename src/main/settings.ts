@@ -20,6 +20,7 @@ interface SettingsFile {
   hosts: Record<string, HostSettings>;
   idleMinutes: number;
   theme: Theme;
+  vmCopyKeys: boolean;
 }
 
 /** Remembers hosts between runs. Passwords, codes and tickets are never stored. */
@@ -30,6 +31,7 @@ export class Settings {
     hosts: {},
     idleMinutes: DEFAULT_IDLE_MINUTES,
     theme: DEFAULT_THEME,
+    vmCopyKeys: true,
   };
 
   constructor(directory: string) {
@@ -43,6 +45,7 @@ export class Settings {
         // A damaged value must not turn the sign-out off.
         idleMinutes: minutes > 0 && minutes <= 240 ? minutes : DEFAULT_IDLE_MINUTES,
         theme: THEMES.find((theme) => theme === saved.theme) ?? DEFAULT_THEME,
+        vmCopyKeys: saved.vmCopyKeys !== false,
       };
     } catch {
       // First run or unreadable file: start empty. The user then reviews certificates again.
@@ -109,6 +112,15 @@ export class Settings {
 
   set theme(theme: Theme) {
     this.#data.theme = theme;
+    this.#save();
+  }
+
+  get vmCopyKeys(): boolean {
+    return this.#data.vmCopyKeys;
+  }
+
+  set vmCopyKeys(on: boolean) {
+    this.#data.vmCopyKeys = on;
     this.#save();
   }
 

@@ -232,7 +232,7 @@ test('the Quick guide shows the shortcuts', async () => {
   await bar('Help').click();
   await item('Quick guide').click();
   const guide = page.getByRole('dialog', { name: 'Quick guide' });
-  await guide.getByRole('row', { name: /Ctrl\+Shift\+V Paste into a container/ }).waitFor();
+  await guide.getByRole('row', { name: /Ctrl\+Shift\+V Paste into a guest/ }).waitFor();
   await running.picture('guide');
   // All of it fits in the window.
   assert.ok(await guide.evaluate((element) => element.scrollHeight <= element.clientHeight));

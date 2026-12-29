@@ -42,6 +42,8 @@ interface Props {
   scale: boolean;
   /** Show a dimmed picture that ignores the keyboard and mouse, beside the guest's settings. */
   preview: boolean;
+  /** Whether Ctrl+Shift+C and Ctrl+Shift+V copy and paste in a VM, or go to it. */
+  copyKeys: boolean;
   /** Goes back to using the console. */
   onShowConsole: () => void;
   /** Called with a handle on connecting, and without one when that ends. Must not change. */
@@ -56,6 +58,7 @@ export function ConsoleView({
   enterCount,
   scale,
   preview,
+  copyKeys,
   onShowConsole,
   onHandle,
 }: Props) {
@@ -135,6 +138,14 @@ export function ConsoleView({
     return () => clearTimeout(timer);
   }, [copied]);
 
+  function onCopyKey(which: 'copy' | 'paste') {
+    if (which === 'paste') void pasteText();
+    else if (clipboard?.shared) void copy();
+    else setCopied('To copy from this VM, set up Share clipboard. See Help > Quick guide');
+  }
+  const latestKeys = useRef({ copyKeys, onCopyKey });
+  latestKeys.current = { copyKeys, onCopyKey };
+
   function sendCtrlAltDel() {
     paste.current?.abort();
     viewer.current?.sendCtrlAltDel?.();
@@ -201,6 +212,8 @@ export function ConsoleView({
         setReason(why);
         setState('closed');
       },
+      takesCopyKeys: () => latestKeys.current.copyKeys,
+      onCopyKey: (which) => latestKeys.current.onCopyKey(which),
       onTooLong: (on) => {
         if (mounted) setTooLong(on);
       },

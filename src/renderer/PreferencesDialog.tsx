@@ -73,6 +73,16 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         <p className="muted">
           Only input in this app counts. Guests keep running when you are signed out.
         </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            name="vmCopyKeys"
+            checked={chosen.vmCopyKeys}
+            onChange={(event) => setChosen({ ...chosen, vmCopyKeys: event.target.checked })}
+          />
+          Copy and paste in VMs with Ctrl+Shift+C and Ctrl+Shift+V
+        </label>
+        <p className="muted">Turn this off if programs in your VMs need those keys.</p>
         <div className="actions">
           <button type="button" onClick={onClose}>
             Cancel

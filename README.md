@@ -189,8 +189,8 @@ Containers open as a text terminal:
 | --- | --- |
 | Ctrl+Alt+Enter | Enter or leave full screen |
 | Ctrl+Alt+Ins | Send Ctrl+Alt+Del to the VM |
-| Ctrl+Shift+C | Copy the selected text from a container |
-| Ctrl+Shift+V | Paste into a container |
+| Ctrl+Shift+C | Copy the selected text from a container or VM |
+| Ctrl+Shift+V | Paste into a container or VM |
 
 These are also in the app, under **Help > Quick guide**.
 
@@ -203,9 +203,11 @@ Select text with the mouse and press Ctrl+Shift+C, or select **Guest > Copy from
 
 ### Copy and paste with a VM
 
-There are two ways, both for text only.
+Use the same keys as for a container: Ctrl+Shift+C to copy and Ctrl+Shift+V to paste. Both are for text only. Pasting works straight away, but copying needs **Share clipboard**, which is explained below.
 
-**Paste into VM**, in the **Guest** menu, types the text on your clipboard into the VM, key by key. It needs nothing in the VM, so it also works with a text login. Click where the text should go first. The app asks before it types.
+Some programs in a VM use these keys themselves, such as web browsers and terminals. To let the VM have them, go to **File > Preferences** and turn off **Copy and paste in VMs with Ctrl+Shift+C and Ctrl+Shift+V**. You can still use the **Guest** menu.
+
+**Paste into VM** types the text on your clipboard into the VM, key by key. It needs nothing in the VM, so it also works with a text login. Click where the text should go first. The app asks before it types more than one line, or if you use the menu.
 
 - It can type up to 5,000 characters, at about 30 a second. **Stop pasting** ends it early.
 - It types what a US keyboard can, so the VM must use a US keyboard layout. The app tells you if the text has other characters, such as curly quotes or accented letters.
@@ -225,9 +227,9 @@ On most Linux desktops, selecting text is enough. It then replaces what is on yo
 
 **Only turn this on for a VM you trust.** The VM gets whatever text you last copied, even if it is a password. Anyone else who has the VM's console open at the same time can get it too.
 
-To copy without using the VM's own keys or menus, select the text in the VM, then **Guest > Copy from VM**. This presses Ctrl+Insert in the VM, which most programs treat as copy. In a terminal, unlike Ctrl+C, it doesn't stop the program that is running. The keys go to whatever has the focus in the VM, so select the text last. If no text arrives, use the program's own copy command.
+To copy without using the VM's own keys or menus, select the text in the VM, then press Ctrl+Shift+C or select **Guest > Copy from VM**. This presses Ctrl+Insert in the VM, which most programs treat as copy. In a terminal, unlike Ctrl+C, it doesn't stop the program that is running. The keys go to whatever has the focus in the VM, so select the text last. If no text arrives, use the program's own copy command.
 
-While the clipboard is shared, **Paste into VM** asks only when the text has more than one line.
+While the clipboard is shared, the menu also asks only when the text has more than one line.
 
 The app remembers your choice for each VM. To stop sharing, select **Guest > Share clipboard** again. The app doesn't share texts over 512 KB, and tells you when that happens.
 
@@ -301,7 +303,7 @@ Avoid using `root@pam` for everyday work.
 
 - Passwords, codes and sign-in tickets are never saved to disk.
 - The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember this server and my user name**. It also saves which VMs you share your clipboard with. **Remove from sidebar** deletes everything it has saved about that server.
-- A VM can't reach your computer's clipboard until you turn on **Share clipboard** for it and confirm. It then gets text only when you go to its console. **Paste into VM** and **Paste into container** send the text once, after you confirm.
+- A VM can't reach your computer's clipboard until you turn on **Share clipboard** for it and confirm. It then gets text only when you go to its console. **Paste into VM** and **Paste into container** send the text once, after you confirm or press Ctrl+Shift+V.
 - It sends nothing to a server until it has verified the certificate or you have accepted its fingerprint. It warns you if an accepted certificate changes later.
 - It verifies certificates against its own built-in list of public certificate authorities, not your computer's list. If your organisation runs its own authority, you will be asked to check the fingerprint, even if your web browser accepts the certificate.
 

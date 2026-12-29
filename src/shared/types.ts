@@ -235,8 +235,8 @@ export interface AppApi {
   /** Puts a guest's text on this PC's clipboard. A VM must share it. Gives whether it did. */
   writeClipboard(id: string, text: string): Promise<boolean>;
   /**
-   * The text on this PC's clipboard, to put in a guest. Asks the user first, unless it is a VM that
-   * shares the clipboard and the text is a single line. Null if there is nothing to paste.
+   * The text on this PC's clipboard, to put in a guest. Asks the user first, unless it is a
+   * single line and they pressed Ctrl+Shift+V or the VM shares the clipboard. Null if there is nothing to paste.
    */
   pasteText(id: string): Promise<string | null>;
   onConsoleEvent(listener: (event: ConsoleEvent) => void): () => void;

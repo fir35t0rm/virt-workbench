@@ -30,6 +30,23 @@ export function openVnc(
   rfb.background = 'transparent';
   const link = clipboard && linkClipboard(rfb, container, id, clipboard, events.onTooLong);
 
+  // Runs before noVNC's own handler.
+  const onKey = (event: KeyboardEvent) => {
+    const key = event.code === 'KeyC' ? 'copy' : event.code === 'KeyV' ? 'paste' : null;
+    if (!key || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || !events.takesCopyKeys()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    // The VM has Ctrl and Shift down by now, which would change every key that the app presses.
+    (rfb as unknown as { _keyboard: { _allKeysUp(): void } })._keyboard._allKeysUp();
+    events.onCopyKey(key);
+  };
+  container.addEventListener('keydown', onKey, true);
+  const letGo = () => {
+    link?.close();
+    container.removeEventListener('keydown', onKey, true);
+  };
+
   // noVNC has set its own handler by now. Wrap it to keep the reason.
   const handleClose = channel.onclose;
   channel.onclose = (event) => {
@@ -42,7 +59,7 @@ export function openVnc(
   rfb.addEventListener('connect', () => events.onConnect());
   rfb.addEventListener('disconnect', (event) => {
     open = false;
-    link?.close();
+    letGo();
     events.onClose(
       closeReason ||
         (event.detail.clean ? 'The host closed the console.' : 'The connection was lost.'),
@@ -53,7 +70,7 @@ export function openVnc(
   return {
     focus: () => rfb.focus(),
     close: () => {
-      link?.close();
+      letGo();
       if (open) rfb.disconnect();
     },
     setScale: (on) => {

@@ -27,6 +27,9 @@ export interface Viewer {
 export interface ViewerEvents {
   onConnect(): void;
   onClose(reason: string): void;
+  /** Whether the app takes Ctrl+Shift+C and Ctrl+Shift+V in a VM's console, or the VM gets them. */
+  takesCopyKeys(): boolean;
+  onCopyKey(key: 'copy' | 'paste'): void;
   /** Says whether the text on this PC's clipboard is too long for the guest. */
   onTooLong(tooLong: boolean): void;
 }

@@ -16,6 +16,8 @@ export interface RunningApp {
   isFullScreen(): Promise<boolean>;
   /** Presses Ctrl+Alt and a key in the window. Playwright's own keys go to the page only. */
   pressCtrlAlt(keyCode: 'Enter' | 'Insert'): Promise<void>;
+  /** The same with Ctrl+Shift. Those two go down first, one after the other, as on a real keyboard. */
+  pressCtrlShift(keyCode: 'C' | 'V'): Promise<void>;
   /** Stands in for opening files on this PC, and gives the paths that were asked for. */
   catchOpenedFiles(): Promise<() => Promise<string[]>>;
   /** Stands in for the question about a link and for the browser. Gives what was asked and opened. */
@@ -105,6 +107,18 @@ export async function startApp(
           contents.sendInputEvent({ type, keyCode, modifiers: ['control', 'alt'] });
         }
       }, key);
+    const pressCtrlShift = (key: 'C' | 'V') =>
+      app.evaluate(({ BrowserWindow }, letter) => {
+        const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+        const press = (type: 'keyDown' | 'keyUp', keyCode: string, ...modifiers: ('control' | 'shift')[]) =>
+          contents.sendInputEvent({ type, keyCode, modifiers });
+        press('keyDown', 'Control', 'control');
+        press('keyDown', 'Shift', 'control', 'shift');
+        press('keyDown', letter, 'control', 'shift');
+        press('keyUp', letter, 'control', 'shift');
+        press('keyUp', 'Shift', 'control');
+        press('keyUp', 'Control');
+      }, key);
     const catchOpenedFiles = async () => {
       const files = await app.evaluateHandle(({ shell }) => {
         const paths: string[] = [];
@@ -185,6 +199,7 @@ export async function startApp(
       picture,
       isFullScreen,
       pressCtrlAlt,
+      pressCtrlShift,
       catchOpenedFiles,
       catchLinks,
       catchClipboard,
