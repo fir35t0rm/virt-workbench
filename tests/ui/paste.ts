@@ -260,9 +260,9 @@ test('the keys work in a VM as in a container', async () => {
   mock.places.length = 0;
   await pc.copy('Pasted by key');
   await running.pressCtrlShift('V');
-  await until(() => typedIn104().endsWith('key'), 'the text is typed');
+  // The user's Ctrl, and then the text.
+  await pasted(104, 1 + 'Pasted by key'.length);
   assert.equal(typedIn104(), 'Pasted by key');
-  await pasting(104).waitFor({ state: 'detached' });
   await running.pressCtrlShift('C');
   await panel(104).getByText('To copy from this VM, set up Share clipboard').waitFor();
   await running.picture('copy-key-hint');

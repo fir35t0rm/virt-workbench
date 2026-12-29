@@ -213,8 +213,9 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
   const isProtected = list.some((item) => item.key === 'protection' && String(item.value) === '1');
   const disk = removed.find((key) => DISK.test(key) || /^unused/.test(key));
   if (disk && isProtected) return `can't remove drive '${disk}' - protection mode enabled`;
-  const changes = [...form].filter(([key]) => key !== 'digest' && key !== 'delete');
-  for (const key of [...changes.map(([name]) => name), ...removed]) {
+  const reverted = form.get('revert')?.split(',') ?? [];
+  const changes = [...form].filter(([key]) => !['digest', 'delete', 'revert'].includes(key));
+  for (const key of [...changes.map(([name]) => name), ...removed, ...reverted]) {
     const usual = SETTING_PRIVILEGES[guest.type].find(([pattern]) => pattern.test(key))?.[1];
     const privilege = form.get(key)?.includes('media=cdrom') ? 'VM.Config.CDROM' : usual;
     if (!privilege) return { [key]: 'property is not defined in schema' };
@@ -254,9 +255,18 @@ function saveSettings(mock: MockHost, guest: MockGuest, form: URLSearchParams): 
   }
   for (const key of removed) {
     const item = list.find((entry) => entry.key === key);
-    if (item && waits(key)) item.delete = 1;
+    // A host forgets that it should delete what a container does not have yet, so that still waits.
+    if (item && item.value === undefined && guest.type === 'lxc') continue;
+    if (item && waits(key) && item.value !== undefined) item.delete = 1;
     else takeOut(mock, list, key);
     if (key === 'tags') delete guest.tags;
+  }
+  for (const key of reverted) {
+    const index = list.findIndex((entry) => entry.key === key);
+    if (index < 0) continue;
+    delete list[index]!.pending;
+    delete list[index]!.delete;
+    if (list[index]!.value === undefined) list.splice(index, 1);
   }
   for (const [key, value] of changes) {
     let item = list.find((entry) => entry.key === key);

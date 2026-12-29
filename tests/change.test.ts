@@ -381,6 +381,15 @@ test('saves a container, and says what waits', async () => {
     ['/api2/json/nodes/n1/lxc/201/config', `cores=2&nameserver=192.0.2.1&digest=${digest}`],
   ]);
   await assert.rejects(client.change(guest, digest, { cores: 1 }), /Someone else changed/);
+
+  // Taking back what only waits for a restart. Deleting it would leave it waiting.
+  mock.seen.length = 0;
+  const now = await client.editable(guest);
+  assert.equal(now.dnsServers, '192.0.2.1');
+  assert.deepEqual(await client.change(guest, now.digest, { cores: null, dnsServers: '' }), []);
+  assert.match(mock.seen.find((item) => item.method === 'PUT')!.body, /^delete=cores&revert=nameserver&digest=/);
+  assert.equal((await client.editable(guest)).dnsServers, '');
+  assert.equal(mock.settings.get(201)!.some((item) => item.key === 'nameserver'), false);
 });
 
 test('offers bridges and ISO images, and copes with a storage that fails', async () => {

@@ -59,6 +59,21 @@ export class PveError extends Error {
   }
 }
 
+/**
+ * Asks for a setting to be forgotten, not deleted, if it only waits for a restart. A host does not
+ * delete one that a container does not have yet, and would still apply it at the next start.
+ */
+function undoWaiting(form: Record<string, string>, items: PendingItem[]): Record<string, string> {
+  const { delete: removed = '', ...rest } = form;
+  const waits = (key: string) => items.some((item) => item.key === key && item.value === undefined);
+  const [revert, others] = [removed.split(',').filter(waits), removed.split(',').filter((key) => !waits(key))];
+  return {
+    ...rest,
+    ...(others.length > 0 && { delete: others.join(',') }),
+    ...(revert.length > 0 && { revert: revert.join(',') }),
+  };
+}
+
 /** The host's own answer about a backup, as opposed to trouble with asking. */
 class BackupFailed extends Error {}
 
@@ -343,6 +358,9 @@ export class PveClient {
       }
       form = buildChange(guest.type, config, change, taken);
       if (Object.keys(form).length === 0) return [];
+      if (guest.type === 'lxc' && form.delete) {
+        form = undoWaiting(form, await this.#request<PendingItem[]>('GET', `${base}/pending`));
+      }
       // Work on a virtual machine's disks is done as a task. Containers have no such request.
       const slow = places || change.detach || change.destroy;
       const method = slow && guest.type === 'qemu' ? 'POST' : 'PUT';

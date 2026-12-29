@@ -220,6 +220,8 @@ test('remembers the choice, but not for another VM with the same number', async 
   };
   await reopen();
   await shared(101).waitFor();
+  // The VM may have this one, so it must not arrive after the change.
+  await until(() => pasted(101).length > 0, 'the text reaches the VM');
   mock.settings.get(101)!.find((entry) => entry.key === 'smbios1')!.value = 'uuid=22222222-0000-4000-8000-000000000101';
   await pc.copy('not for the new one');
   mock.pasted.length = 0;

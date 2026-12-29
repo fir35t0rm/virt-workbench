@@ -29,6 +29,7 @@
     "test:live:edit": "npm run build && node tests/live/edit.ts",
     "test:live:power": "npm run build && node tests/live/power.ts",
     "test:live:snapshots": "npm run build && node tests/live/snapshots.ts",
+    "test:live:network": "npm run build && node tests/live/network.ts",
     "test:live:backups": "npm run build && node tests/live/backups.ts"
   },
   "dependencies": {

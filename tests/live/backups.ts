@@ -1,10 +1,12 @@
 /**
  * MAKES REAL BACKUPS, through the built app, and leaves them on the storage. Only with the owner's
- * agreement, because they take up space. It uses the mode "Snapshot", so no guest is stopped. For a
- * VM it first starts a backup and stops it partway. It checks that every earlier backup is still
- * there, and never deletes or restores one.
+ * agreement, because they take up space. It uses the mode "Snapshot", so no guest is stopped, unless
+ * other modes are named: "suspend" pauses the guest, and "stop" shuts it down and starts it again.
+ * With "Snapshot", it first starts a backup of a VM and stops it partway. It checks that every
+ * earlier backup is still there, and never deletes or restores one.
  *
  *   npm run test:live:backups -- lab nas 101 102     the server, the storage and every guest
+ *   npm run test:live:backups -- lab nas 101 suspend stop
  */
 import electronPath from 'electron';
 import fs from 'node:fs';
@@ -12,6 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { _electron, type Page } from 'playwright';
 import type {} from '../../src/renderer/global.d.ts';
+import { BACKUP_MODES, type BackupMode } from '../../src/shared/backups.ts';
 import type { Result } from '../../src/shared/types.ts';
 import { connect } from './connect.ts';
 import { pickServer, readServers, SERVERS_FILE, TESTING_FOLDER } from './servers.ts';
@@ -19,7 +22,11 @@ import { pickServer, readServers, SERVERS_FILE, TESTING_FOLDER } from './servers
 const NOTES = 'Virt Workbench test';
 const BACKUP_WAIT_MS = 60 * 60 * 1000;
 
-const [name, storage, ...ids] = process.argv.slice(2);
+const [name, storage, ...rest] = process.argv.slice(2);
+const isMode = (word: string): word is BackupMode => (BACKUP_MODES as readonly string[]).includes(word);
+const ids = rest.filter((word) => !isMode(word));
+const named = rest.filter(isMode);
+const modes: BackupMode[] = named.length > 0 ? named : ['snapshot'];
 if (!name || !storage || ids.length === 0 || !ids.every((id) => /^\d+$/.test(id))) {
   throw new Error('Name the server, the storage and the guests, such as: lab nas 101 102');
 }
@@ -49,12 +56,12 @@ try {
     const preferences = await window.api.preferences();
     await window.api.setPreferences({ ...preferences, idleMinutes: 240 });
   });
-  for (const id of ids) {
+  for (const [id, mode] of ids.flatMap((id) => modes.map((mode) => [id, mode] as const))) {
     try {
-      await tryGuest(page, address, Number(id));
+      await tryGuest(page, address, Number(id), mode);
     } catch (error) {
       failures++;
-      console.log(`  ${id}: FAILED. ${(error as Error).message.split('\n')[0]}`);
+      console.log(`  ${id}, ${mode}: FAILED. ${(error as Error).message.split('\n')[0]}`);
     }
   }
 } catch (error) {
@@ -67,9 +74,9 @@ try {
 console.log(failures === 0 ? 'PASS' : `NOT PASSED: ${failures} problems.`);
 if (failures > 0) process.exitCode = 1;
 
-async function tryGuest(page: Page, address: string, vmid: number): Promise<void> {
+async function tryGuest(page: Page, address: string, vmid: number, mode: BackupMode): Promise<void> {
   const at = [address, vmid] as const;
-  const log = (text: string) => console.log(`  ${vmid}: ${text}`);
+  const log = (text: string) => console.log(`  ${vmid}, ${mode}: ${text}`);
   const guest = async () => {
     const found = take(await page.evaluate((a) => window.api.listGuests(a), address)).find((item) => item.vmid === vmid);
     if (!found) throw new Error('It is not listed.');
@@ -78,9 +85,10 @@ async function tryGuest(page: Page, address: string, vmid: number): Promise<void
   const list = async () => take(await page.evaluate(([a, v]) => window.api.backups(a, v), at));
   const dialog = page.getByRole('dialog', { name: /^Backups of/ });
   const picture = (part: string) =>
-    page.screenshot({ path: path.join(TESTING_FOLDER, 'test-results', `${name}-${vmid}-backup-${part}.png`) });
+    page.screenshot({ path: path.join(TESTING_FOLDER, 'test-results', `${name}-${vmid}-${mode}-${part}.png`) });
 
   const start = await guest();
+  if (mode !== 'snapshot' && start.status !== 'running') throw new Error('Nothing was done. This mode only means something while the guest runs.');
   const before = await list();
   log(`${start.status}. Earlier backups: ${before.backups.length}. Storages: ${before.storages.map((item) => item.id).join(', ') || 'none'}. Left out: ${before.leftOut.join(', ') || 'nothing'}`);
   if (!start.canBackup || !before.storages.some((item) => item.id === storage) || before.unread.includes(storage!)) {
@@ -93,13 +101,15 @@ async function tryGuest(page: Page, address: string, vmid: number): Promise<void
   async function begin(): Promise<number> {
     await dialog.getByRole('button', { name: 'Back up now', exact: true }).first().click();
     await dialog.locator('[name=backupStorage]').selectOption(storage!);
+    await dialog.locator('[name=backupMode]').selectOption(mode);
     await dialog.locator('[name=backupNotes]').fill(NOTES);
     const since = Date.now();
     await dialog.locator('form').getByRole('button', { name: 'Back up now' }).click();
+    if (mode === 'stop') await page.getByRole('dialog', { name: /^Stop and back up/ }).getByRole('button', { name: 'Back up' }).click();
     return since;
   }
 
-  if (start.type === 'qemu') {
+  if (start.type === 'qemu' && mode === 'snapshot') {
     await begin();
     await dialog.locator('.log').getByText('INFO:').first().waitFor({ timeout: 120_000 });
     await dialog.getByRole('button', { name: 'Stop this backup' }).click();
@@ -126,6 +136,8 @@ async function tryGuest(page: Page, address: string, vmid: number): Promise<void
     clearInterval(watch);
   }
   const lines = (await dialog.locator('.log').innerText()).split('\n');
+  // What the server says it did to the guest, and for how long.
+  for (const line of lines.filter((text) => /backup mode|suspend|resum|stopping|starting|down|online/i.test(text)).slice(0, 12)) log(line);
   await picture('finished');
   if (await alert.isVisible()) throw new Error(`${await alert.textContent()} Last line: ${lines.at(-1)}`);
   log(`backed up in ${Math.round((Date.now() - since) / 1000)} s, with ${lines.length} lines of log. The sidebar showed: ${[...seen].filter((text) => text.includes('…')).slice(0, 6).join(', ')}`);

@@ -94,6 +94,11 @@ export function ConsoleView({
     // Only when the user goes to a tab, not when `active` changes by itself.
   }, [enterCount]);
 
+  // Not sooner, because the screen is hidden while the console is closed, and can't take the keyboard.
+  useEffect(() => {
+    if (state === 'connected' && wantsFocus.current) viewer.current?.focus();
+  }, [state]);
+
   const latestScale = useRef(scale);
   latestScale.current = scale;
   useEffect(() => viewer.current?.setScale(scale), [scale]);
@@ -202,9 +207,7 @@ export function ConsoleView({
 
     const events: ViewerEvents = {
       onConnect: () => {
-        if (!mounted) return;
-        setState('connected');
-        if (wantsFocus.current) viewer.current?.focus();
+        if (mounted) setState('connected');
       },
       onClose: (why) => {
         if (!mounted) return;
