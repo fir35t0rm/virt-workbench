@@ -35,7 +35,7 @@ npm start
 
 New work goes on the `develop` branch. `main` holds the last release.
 
-The repository uses Git's SHA-256 format, so you need Git 2.42 or later. On Windows, run these in Command Prompt or Git Bash, because PowerShell normally [refuses to run npm](README.md#if-something-goes-wrong).
+The repository uses Git's SHA-256 format, so you need Git 2.42 or later. On Windows, run these in Command Prompt or Git Bash, because PowerShell normally [refuses to run npm](README.md#troubleshooting).
 
 ## Test your change
 
@@ -46,6 +46,8 @@ npm run test:ui
 ```
 
 All three must pass. They use a mock server, so you don't need a real one. Add or update a test when you change how something works.
+
+`npm run screenshots` takes the README's pictures again, also from mock servers. Port 8006 must be free on your computer.
 
 If you change how the app is packaged, also run these. On Linux, use `npm run dist:linux` instead of `npm run dist`.
 
