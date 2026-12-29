@@ -42,12 +42,12 @@ Virt Workbench is a desktop app for working with the virtual machines (VMs) and 
 | System | Supported | Tested on |
 | --- | --- | --- |
 | Windows | 10 and 11, x64 | Windows 11 |
-| Linux | Current x64 distributions | CachyOS with KDE Plasma 6.8 |
+| Linux | Current x64 distributions | CachyOS and Bazzite 45, both with KDE Plasma |
 | macOS | 13 or later, [from source code](#run-from-source-code) only | Not tested |
 
 ## Install
 
-> **There is no download yet.** The first release will appear on the [Releases page](https://github.com/fir35t0rm/virt-workbench/releases). Until then, [build it](#build-from-source-code).
+Download the app from the [Releases page](https://github.com/fir35t0rm/virt-workbench/releases/latest).
 
 | File | For |
 | --- | --- |
