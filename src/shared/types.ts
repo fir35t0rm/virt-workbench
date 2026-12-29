@@ -70,6 +70,14 @@ export interface SessionEnded {
   reason: string;
 }
 
+export interface Tag {
+  name: string;
+  /** Such as "#ff8800". */
+  colour: string;
+  /** The colour of its text. */
+  text: string;
+}
+
 export interface Guest {
   /** Address of the server it is on. VM IDs repeat between servers. */
   server: string;
@@ -78,7 +86,7 @@ export interface Guest {
   node: string;
   type: 'qemu' | 'lxc';
   status: string;
-  tags: string[];
+  tags: Tag[];
   canConsole: boolean;
   canPower: boolean;
   /** Take and delete snapshots. */

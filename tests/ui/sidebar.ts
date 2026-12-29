@@ -62,6 +62,14 @@ test('sorts the guests, and remembers how', async () => {
 
 test('shows tags, and finds guests by them', async () => {
   assert.deepEqual(await page.locator('[data-vmid="101"] .tags span').allTextContents(), ['a', 'b']);
+  const colours = (tag: string) =>
+    page.locator('[data-vmid="101"] .tags').getByText(tag, { exact: true }).evaluate((element) => {
+      const { backgroundColor, color } = getComputedStyle(element);
+      return [backgroundColor, color];
+    });
+  assert.deepEqual(await colours('a'), ['rgb(130, 174, 174)', 'rgb(0, 0, 0)']);
+  // An administrator has chosen this one.
+  assert.deepEqual(await colours('b'), ['rgb(0, 51, 102)', 'rgb(255, 255, 255)']);
   assert.equal(await page.locator('[data-vmid="102"] .tags').count(), 0);
   running.mock.guests.find((guest) => guest.vmid === 104)!.tags = 'production;office-floor-2;linux;never-restart';
   await search().fill('floor');

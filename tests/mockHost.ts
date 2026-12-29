@@ -108,6 +108,8 @@ export interface MockHost {
   pasted: { vmid: number; text: string }[];
   /** Tags that only an administrator may give or take. */
   lockedTags: Set<string>;
+  /** Colours chosen by an administrator, as the host keeps them. */
+  tagColours: string;
   /** What was last copied in each VM. */
   copied: Map<number, string>;
   /** Every container terminal opened so far, with what was typed and the sizes it was given. */
@@ -493,6 +495,7 @@ export async function startMockHost({
     pasted: [],
     copied: new Map(),
     lockedTags: new Set(),
+    tagColours: 'b:003366;linux:ffcc00:7a0000',
     terminals: [],
     keys: [],
     capsLock: new Map(),
@@ -549,6 +552,7 @@ export async function startMockHost({
         return reply(mock.guests.map(({ listed, ...item }) => ({ ...item, status: listed })));
       }
       if (route === '/access/permissions') return reply(mock.permissions);
+      if (route === '/cluster/options') return reply({ 'tag-style': { 'color-map': mock.tagColours }, 'allowed-tags': [] });
 
       const node = /^\/nodes\/([^/]+)\//.exec(route)?.[1] ?? '';
       if (mock.offline.has(node)) return reply(null, 595, 'No route to host');

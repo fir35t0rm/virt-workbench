@@ -119,7 +119,12 @@ test('lists guests in order, without templates, with the rights on each', async 
   const guests = await client.guests();
   assert.deepEqual(guests.map((g) => g.vmid), [101, 102, 103, 104, 201]);
   assert.deepEqual(guests.slice(0, 2).map((g) => [g.canConsole, g.canPower]), [[true, true], [false, false]]);
-  assert.deepEqual(guests[0]?.tags, ['a', 'b']);
+  assert.deepEqual(guests[0]?.tags, [
+    { name: 'a', colour: '#82aeae', text: '#000000' },
+    { name: 'b', colour: '#003366', text: '#ffffff' },
+  ]);
+  await client.guests();
+  assert.equal(mock.seen.filter((item) => item.url.endsWith('/cluster/options')).length, 1, 'colours are not read every time');
   client.signOut();
 });
 

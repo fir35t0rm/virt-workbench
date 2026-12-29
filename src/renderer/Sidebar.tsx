@@ -4,6 +4,7 @@ import type { Session } from './App.tsx';
 import { guestKey, serverName } from './guestActions.ts';
 import { SORTS, sortGuests, storedSort, storeSort, type Sort } from './guestSort.ts';
 import { SidebarEdge, useSidebarWidth } from './SidebarEdge.tsx';
+import { TagList } from './TagList.tsx';
 import type { GuestList } from './useGuestLists.ts';
 
 interface Props {
@@ -134,7 +135,7 @@ function ServerGroup({ session, sort, ...props }: Props & { session: Session; so
   const { guests = null, error = '' } = props.lists[address] ?? {};
   const words = props.filter.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = sortGuests(guests ?? [], sort).filter((guest) => {
-    const text = `${guest.vmid} ${guest.name} ${guest.tags.join(' ')}`.toLowerCase();
+    const text = `${guest.vmid} ${guest.name} ${guest.tags.map((tag) => tag.name).join(' ')}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
   // The node says nothing new unless the server is a cluster.
@@ -194,13 +195,7 @@ function ServerGroup({ session, sort, ...props }: Props & { session: Session; so
                       {guest.type === 'lxc' ? 'CT' : 'VM'} · {busy ?? guest.status}
                       {showNode && ` · ${guest.node}`}
                     </span>
-                    {guest.tags.length > 0 && (
-                      <span className="tags" title={guest.tags.join(', ')}>
-                        {guest.tags.map((tag) => (
-                          <span key={tag}>{tag}</span>
-                        ))}
-                      </span>
-                    )}
+                    {guest.tags.length > 0 && <TagList tags={guest.tags} />}
                   </button>
                 </li>
               );

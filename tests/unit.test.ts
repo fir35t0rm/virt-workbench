@@ -8,9 +8,25 @@ import { IdleTimer } from '../src/main/idle.ts';
 import { hasPrivilege } from '../src/main/permissions.ts';
 import { portableDataFolder } from '../src/main/portable.ts';
 import { Settings } from '../src/main/settings.ts';
+import { colourTag, readTagColours } from '../src/main/tagColours.ts';
 import { inputFrame, readLoginReply, resizeFrame } from '../src/main/terminal.ts';
 import { sortGuests } from '../src/renderer/guestSort.ts';
 import { keyFor, MOST_TYPED, typingProblem } from '../src/shared/typing.ts';
+
+test('gives tags the colours of the Proxmox VE web page', () => {
+  // Worked out with the web page's own code.
+  const page = {
+    a: '#82aeae', b: '#dcbeb8', web: '#d2bffa', lab: '#a1cc79', production: '#bfb1ef', 'office-floor-2': '#548598', Linux: '#79a258',
+  };
+  for (const [name, colour] of Object.entries(page)) assert.equal(colourTag(name, new Map()).colour, colour, name);
+
+  const chosen = readTagColours('web:FF8800;lab:003366;db:112233:ffee00;bad:12;x:red;:112233');
+  assert.deepEqual([...chosen.keys()], ['web', 'lab', 'db']);
+  assert.deepEqual(colourTag('web', chosen), { name: 'web', colour: '#FF8800', text: '#000000' });
+  assert.deepEqual(colourTag('lab', chosen), { name: 'lab', colour: '#003366', text: '#ffffff' });
+  assert.deepEqual(colourTag('db', chosen), { name: 'db', colour: '#112233', text: '#ffee00' });
+  assert.equal(readTagColours(undefined).size, 0);
+});
 
 test('sorts guests, and those that are alike by ID', () => {
   const guests = [

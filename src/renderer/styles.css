@@ -434,21 +434,25 @@ button.link {
   white-space: nowrap;
 }
 
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 /* On one line, so that a guest with many tags takes no more room than others. */
 .guest .tags {
-  display: flex;
+  flex-wrap: nowrap;
   grid-column: 2;
-  gap: 4px;
   margin-top: 3px;
   overflow: hidden;
 }
 
-.guest .tags span {
+.tags span {
   flex: none;
   max-width: 100%;
   overflow: hidden;
-  padding: 0 6px;
-  border: 1px solid var(--line);
+  padding: 1px 7px;
   border-radius: 8px;
   font-size: 11px;
   text-overflow: ellipsis;

@@ -23,6 +23,7 @@ import { describeSettings, labelSetting, parse, type PendingItem } from './guest
 import { hasPrivilege, type PermissionMap } from './permissions.ts';
 import { buildChange, buildResizes, ISO_IMAGE, readEditable, type ConfigReply } from './settingsChange.ts';
 import { buildSnapshot, checkNotes, readSnapshots, type SnapshotReply } from './snapshots.ts';
+import { colourTag, readTagColours, type TagColours } from './tagColours.ts';
 import { VerifiedAgent } from './tls.ts';
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -43,6 +44,8 @@ const BACKUP_POLL_MS = 1500;
 const BACKUP_POLL_FAILURES = 20;
 const LOG_LINES_AT_ONCE = 500;
 const LIST_LAG_MS = 20_000;
+/** How long the colours of tags are kept. They rarely change. */
+const COLOURS_MS = 60_000;
 const CHANGED_ELSEWHERE =
   'Someone else changed these settings while this window was open, so nothing was saved. Check them, then save again.';
 
@@ -124,6 +127,7 @@ export class PveClient {
   #renewTimer: NodeJS.Timeout | undefined;
   /** When each guest last had a power action. Its status is then read directly for a while. */
   readonly #recent = new Map<number, number>();
+  #colours: { chosen: TagColours; until: number } = { chosen: new Map(), until: -Infinity };
   /** The tasks of backups that run, by guest. */
   readonly #backups = new Map<number, string>();
   /** Called when the host no longer accepts the session. */
@@ -224,8 +228,18 @@ export class PveClient {
     this.onSessionEnded = undefined;
   }
 
+  /** The colours an administrator has chosen for tags. Any account may see them. */
+  async #chosenColours(): Promise<TagColours> {
+    if (performance.now() < this.#colours.until) return this.#colours.chosen;
+    type Reply = { 'tag-style'?: { 'color-map'?: string } };
+    const reply = await this.#request<Reply>('GET', '/cluster/options').catch((): Reply => ({}));
+    this.#colours = { chosen: readTagColours(reply?.['tag-style']?.['color-map']), until: performance.now() + COLOURS_MS };
+    return this.#colours.chosen;
+  }
+
   async guests(): Promise<Guest[]> {
-    const [resources, permissions] = await Promise.all([
+    const [colours, resources, permissions] = await Promise.all([
+      this.#chosenColours(),
       this.#request<ResourceReply[]>('GET', '/cluster/resources?type=vm'),
       this.#request<PermissionMap>('GET', '/access/permissions'),
     ]);
@@ -238,7 +252,7 @@ export class PveClient {
         node: item.node,
         type: item.type as Guest['type'],
         status: item.status ?? 'unknown',
-        tags: item.tags ? item.tags.split(/[;, ]+/).filter(Boolean) : [],
+        tags: item.tags ? item.tags.split(/[;, ]+/).filter(Boolean).map((tag) => colourTag(tag, colours)) : [],
         canConsole: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Console'),
         canPower: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.PowerMgmt'),
         canBackup: hasPrivilege(permissions, `/vms/${item.vmid}`, 'VM.Backup'),

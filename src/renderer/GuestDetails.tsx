@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { DeviceKind, Guest, Setting } from '../shared/types.ts';
 import { serverName } from './guestActions.ts';
 import { Notes } from './Notes.tsx';
+import { TagList } from './TagList.tsx';
 import type { SettingsState } from './useGuestSettings.ts';
 
 // Drawn for this project, so no icon licence applies.
@@ -31,7 +32,7 @@ export function DeviceIcon({ kind }: { kind: DeviceKind }) {
 }
 
 /** A setting's value, with what it becomes after a restart. */
-function Value({ value, pending }: Pick<Setting, 'value' | 'pending'>) {
+function Value({ value, pending }: Pick<Setting, 'pending'> & { value: ReactNode }) {
   return (
     <dd>
       {value}
@@ -78,10 +79,10 @@ export function GuestSummary({ settings, error }: SettingsState) {
 
 /** Facts about the guest, shown below its screen. */
 export function GuestFacts({ guest, status, settings }: SettingsState & { guest: Guest; status: string }) {
-  const facts: Pick<Setting, 'id' | 'label' | 'value' | 'pending'>[] = [
+  const facts: (Pick<Setting, 'id' | 'label' | 'pending'> & { value: ReactNode })[] = [
     { id: 'state', label: 'State', value: status.charAt(0).toUpperCase() + status.slice(1) },
     { id: 'server', label: 'Server', value: `${serverName(guest.server)}, node ${guest.node}` },
-    ...(guest.tags.length > 0 ? [{ id: 'tags', label: 'Tags', value: guest.tags.join(', ') }] : []),
+    ...(guest.tags.length > 0 ? [{ id: 'tags', label: 'Tags', value: <TagList tags={guest.tags} /> }] : []),
     ...(settings?.options ?? []),
   ];
   if (settings?.created) {
