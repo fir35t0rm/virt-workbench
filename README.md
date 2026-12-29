@@ -211,25 +211,37 @@ For snapshots and backups, it needs:
 | `VM.Snapshot.Rollback` | Revert to a snapshot. If that starts or stops the guest, it also needs `VM.PowerMgmt` |
 | `VM.Snapshot` | Take and delete snapshots, change their notes, and revert |
 
-Run these examples as root on a Proxmox VE node. To let `jsmith@pve` use guest 101, but not change its settings:
+### Example roles
 
-```bash
+Run these commands as root on a Proxmox VE node. **Change everything in <a href="#example-roles"><i>blue italics</i></a> to suit your server:**
+
+| Placeholder | Change it to |
+| --- | --- |
+| <a href="#example-roles"><i>jsmith@pve</i></a> | The user, with their realm |
+| <a href="#example-roles"><i>101</i></a> and <a href="#example-roles"><i>102</i></a> | The IDs of the guests |
+| <a href="#example-roles"><i>local</i></a> | The storage with your ISO images |
+| <a href="#example-roles"><i>local-lvm</i></a> | The storage for the guest's disks |
+| <a href="#example-roles"><i>vmbr0</i></a> | The bridge for the guest's network |
+
+To let the user work with a guest, but not change its settings:
+
+<pre>
 pveum role add VirtWorkbenchUser -privs "VM.Audit VM.Console VM.PowerMgmt"
-pveum acl modify /vms/101 --users jsmith@pve --roles VirtWorkbenchUser
-```
+pveum acl modify /vms/<a href="#example-roles"><i>101</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchUser
+</pre>
 
-To let them change the settings of guest 102 too, with ISO images from the storage `local`, disks on `local-lvm` and the bridge `vmbr0`:
+To let them change a guest's settings too:
 
-```bash
+<pre>
 pveum role add VirtWorkbenchEdit -privs "VM.Audit VM.Console VM.PowerMgmt VM.Config.Memory VM.Config.CPU VM.Config.Disk VM.Config.CDROM VM.Config.Network VM.Config.HWType VM.Config.Options"
 pveum role add VirtWorkbenchISO -privs "Datastore.Audit"
 pveum role add VirtWorkbenchDisk -privs "Datastore.AllocateSpace"
 pveum role add VirtWorkbenchNet -privs "SDN.Use"
-pveum acl modify /vms/102 --users jsmith@pve --roles VirtWorkbenchEdit
-pveum acl modify /storage/local --users jsmith@pve --roles VirtWorkbenchISO
-pveum acl modify /storage/local-lvm --users jsmith@pve --roles VirtWorkbenchDisk
-pveum acl modify /sdn/zones/localnetwork/vmbr0 --users jsmith@pve --roles VirtWorkbenchNet
-```
+pveum acl modify /vms/<a href="#example-roles"><i>102</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchEdit
+pveum acl modify /storage/<a href="#example-roles"><i>local</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchISO
+pveum acl modify /storage/<a href="#example-roles"><i>local-lvm</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchDisk
+pveum acl modify /sdn/zones/localnetwork/<a href="#example-roles"><i>vmbr0</i></a> --users <a href="#example-roles"><i>jsmith@pve</i></a> --roles VirtWorkbenchNet
+</pre>
 
 A role given on one guest replaces the ones the user has from higher up, such as on `/vms`. That is why the second role repeats the first three privileges.
 
