@@ -236,10 +236,9 @@ test('the screens cannot reach the clipboard on their own', async () => {
     const opened = await window.api.openConsole(document.querySelector<HTMLElement>('[data-server]')!.dataset.server!, 101);
     if (!opened.ok) throw new Error(opened.error);
     const { id } = opened.value;
-    await window.api.writeClipboard(id, 'theirs');
-    return [await window.api.readClipboard(id), await window.api.readClipboard('made up'), await window.api.shareClipboard('made up', true)];
+    return [await window.api.writeClipboard(id, 'theirs'), await window.api.readClipboard(id), await window.api.readClipboard('made up'), await window.api.shareClipboard('made up', true)];
   });
-  assert.deepEqual(result, [null, null, false]);
+  assert.deepEqual(result, [false, null, null, false]);
   assert.equal(await pc.text(), 'mine');
   assert.deepEqual(running.problems, []);
 });

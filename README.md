@@ -212,9 +212,11 @@ There are two ways, both for text only.
 
 After that, the VM gets the text you last copied when you go to its console. Text that you copy in the VM goes to your computer. "Clipboard shared" shows above the screen while this is on.
 
+On most Linux desktops, selecting text is enough. It then replaces what is on your computer's clipboard, even if you don't copy it. The VM doesn't tell the app which of the two you did.
+
 **Only turn this on for a VM you trust.** The VM gets whatever text you last copied, even if it is a password. Anyone else who has the VM's console open at the same time can get it too.
 
-To copy without using the VM's own keys or menus, select the text in the VM, then **Guest > Copy from VM**. This presses Ctrl+Insert in the VM, which most programs treat as copy. In a terminal, unlike Ctrl+C, it doesn't stop the program that is running. If no text arrives, use the program's own copy command.
+To copy without using the VM's own keys or menus, select the text in the VM, then **Guest > Copy from VM**. This presses Ctrl+Insert in the VM, which most programs treat as copy. In a terminal, unlike Ctrl+C, it doesn't stop the program that is running. The keys go to whatever has the focus in the VM, so select the text last. If no text arrives, use the program's own copy command.
 
 While the clipboard is shared, **Paste into VM** asks only when the text has more than one line.
 

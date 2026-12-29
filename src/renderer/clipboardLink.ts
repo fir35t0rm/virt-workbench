@@ -1,5 +1,6 @@
 import RFB from '@novnc/novnc';
 import type { ConsoleClipboard } from '../shared/types.ts';
+import type { CopyResult } from './viewer.ts';
 
 /** QEMU drops texts over 1 MiB without a word, so the app stops earlier and says so. */
 const MOST_BYTES = 512 * 1024;
@@ -11,8 +12,8 @@ const COPY_MS = 2000;
 
 export interface ClipboardLink {
   share(on: boolean): void;
-  /** Copies what is selected in the VM. Gives whether a text came. The console must have the focus. */
-  copy(): Promise<boolean>;
+  /** Copies what is selected in the VM. The console must have the focus. */
+  copy(): Promise<CopyResult>;
   close(): void;
 }
 
@@ -60,9 +61,11 @@ export function linkClipboard(
   let open = true;
   /** The text that both sides have. */
   let known: string | null = null;
+  /** The last text that came from the VM. */
+  let received: string | null = null;
   let leftAt = -Infinity;
   let retry: ReturnType<typeof setTimeout> | undefined;
-  let onCopied: (() => void) | undefined;
+  let onCopied: ((result: CopyResult) => void) | undefined;
   const inUse = () => on && open && document.hasFocus() && container.contains(document.activeElement);
 
   async function offer(): Promise<void> {
@@ -92,9 +95,9 @@ export function linkClipboard(
 
   rfb.addEventListener('clipboard', ({ detail: { text } }) => {
     if (!on || !text || (!inUse() && performance.now() - leftAt > LATE_MS)) return;
-    known = text;
+    known = received = text;
     onTooLong(false);
-    void window.api.writeClipboard(id, text).then(() => onCopied?.());
+    void window.api.writeClipboard(id, text).then((written) => onCopied?.(written ? 'copied' : 'refused'));
   });
 
   return {
@@ -110,15 +113,18 @@ export function linkClipboard(
     copy: async () => {
       // First, so that this PC's text can't replace the copied one.
       await offer();
-      const copied = new Promise<boolean>((resolve) => {
-        onCopied = () => resolve(true);
-        setTimeout(() => resolve(false), COPY_MS);
+      const copied = new Promise<CopyResult>((resolve) => {
+        onCopied = resolve;
+        setTimeout(() => resolve('nothing'), COPY_MS);
       });
       // Ctrl+C would stop the program that runs in a terminal. This copies in most places too.
       rfb.sendKey(0xffe3, 'ControlLeft', true);
       rfb.sendKey(0xff63, 'Insert');
       rfb.sendKey(0xffe3, 'ControlLeft', false);
-      return copied;
+      const result = await copied;
+      if (result !== 'nothing' || received === null) return result;
+      // The program with the focus may have copied nothing because its text came here earlier.
+      return (await window.api.readClipboard(id)) === received.replaceAll('\r\n', '\n') ? 'already' : result;
     },
     close: () => {
       open = false;

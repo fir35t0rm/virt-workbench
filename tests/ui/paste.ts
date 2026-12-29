@@ -179,6 +179,11 @@ test('copying needs the clipboard to be shared', async () => {
 
 test('copies what is selected in the VM', async () => {
   await choose('Copy from VM');
+  await panel(101).getByText('The VM sent no text').waitFor();
+  assert.equal(await pc.text(), 'before');
+  mock.places.length = 0;
+
+  await choose('Copy from VM');
   await until(() => mock.places.length >= 4, 'the keys');
   assert.deepEqual(
     mock.places.map(({ place, down }) => [place, down]),
@@ -191,7 +196,7 @@ test('copies what is selected in the VM', async () => {
   await panel(101).getByText('Clipboard shared').waitFor();
 
   await choose('Copy from VM');
-  await panel(101).getByText('The VM sent no text').waitFor();
+  await panel(101).getByText('already on your clipboard').waitFor();
   assert.equal(await pc.text(), 'selected');
 });
 

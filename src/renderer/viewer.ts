@@ -1,3 +1,9 @@
+/**
+ * What came of copying in a guest: its text is now on this PC's clipboard, or was there already, or
+ * no text came, or this PC's clipboard did not take it.
+ */
+export type CopyResult = 'copied' | 'already' | 'nothing' | 'refused';
+
 /** One connected console, whatever kind it is. */
 export interface Viewer {
   focus(): void;
@@ -10,8 +16,8 @@ export interface Viewer {
   sendCtrlAltDel?(): void;
   /** Missing if the guest is not set up to share its clipboard with this kind of console. */
   shareClipboard?(on: boolean): void;
-  /** Copies what is selected in the guest. Gives whether a text came. Missing as above. */
-  copy?(): Promise<boolean>;
+  /** Copies what is selected in the guest. Missing as above. */
+  copy?(): Promise<CopyResult>;
   /** Types a text as key presses. Missing for terminals. */
   typeText?(text: string, onProgress: (percent: number) => void, signal: AbortSignal): Promise<void>;
 }

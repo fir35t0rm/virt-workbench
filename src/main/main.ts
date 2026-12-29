@@ -547,9 +547,9 @@ function registerHandlers(): void {
   });
   handle('clipboard:paste', (id: string) => pasteText(id));
   handle('clipboard:write', async (id: string, copied: string) => {
-    if (!sharesClipboard(id) || typeof copied !== 'string' || copied.length > MOST_COPIED) return;
+    if (!sharesClipboard(id) || typeof copied !== 'string' || copied.length > MOST_COPIED) return false;
     const lines = process.platform === 'win32' ? copied.replace(/\r?\n/g, '\r\n') : copied;
-    await clipboard.writeText(lines).catch(() => {});
+    return clipboard.writeText(lines).then(() => true, () => false);
   });
 
   listen('console:connect', (id: string) => connectConsole(id));

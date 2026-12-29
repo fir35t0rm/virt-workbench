@@ -2,8 +2,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Guest } from '../shared/types.ts';
 import { guestKey } from './guestActions.ts';
 import { openTerminal } from './terminalViewer.ts';
-import type { Viewer, ViewerEvents } from './viewer.ts';
+import type { CopyResult, Viewer, ViewerEvents } from './viewer.ts';
 import { openVnc } from './vncViewer.ts';
+
+const COPIED: Record<CopyResult, string> = {
+  copied: 'Copied from the VM',
+  already: 'Nothing new to copy. The VM\'s last text is already on your clipboard',
+  nothing: 'The VM sent no text. Select some in it, then try again',
+  refused: 'This computer\'s clipboard didn\'t take the text. Try again',
+};
 
 type State = 'connecting' | 'connected' | 'closed';
 
@@ -112,8 +119,8 @@ export function ConsoleView({
   async function copy() {
     viewer.current?.focus();
     setCopied('');
-    const came = await viewer.current?.copy?.();
-    if (came !== undefined) setCopied(came ? 'Copied from the VM' : 'The VM sent no text. Select some in it first');
+    const result = await viewer.current?.copy?.();
+    if (result) setCopied(COPIED[result]);
   }
   useEffect(() => {
     if (!copied) return;
