@@ -216,12 +216,59 @@ test('pastes a single line without a question once the clipboard is shared', asy
   assert.deepEqual(mock.places, []);
 });
 
-test('a container says how to do it, and the screens get no text on their own', async () => {
+const inContainer = async (name: string) => {
+  await page.getByRole('menuitem', { name: 'Guest', exact: true }).click();
+  await page.getByRole('menuitem', { name: `${name} container` }).click();
+};
+
+test('copies what is selected in a container', async () => {
   await open(201);
-  await menu();
-  assert.match(await title('Paste into VM'), /Ctrl\+Shift\+V/);
-  assert.match(await title('Copy from VM'), /Ctrl\+Shift\+C/);
-  await page.keyboard.press('Escape');
+  const line = panel(201).locator('.xterm-rows').getByText('dns-01 login:');
+  await line.waitFor();
+  await pc.copy('before');
+  await inContainer('Copy from');
+  await panel(201).getByText('Nothing is selected in the container').waitFor();
+  assert.equal(await pc.text(), 'before');
+  const box = (await line.boundingBox())!;
+  await page.mouse.dblclick(box.x + 10, box.y + box.height / 2);
+  await inContainer('Copy from');
+  await panel(201).getByText('Copied from the container').waitFor();
+  assert.equal(await pc.text(), 'dns-01');
+  await running.picture('container-copied');
+  await pc.copy('before');
+  await page.keyboard.press('Control+Shift+C');
+  await until(async () => (await pc.text()) === 'dns-01', 'the shortcut copies too');
+});
+
+test('pastes any text into a container at once, after a question', async () => {
+  const terminal = mock.terminals.at(-1)!;
+  terminal.typed = '';
+  await pc.answer('Paste', 'Paste');
+  await pc.copy('caf\u00e9 \u201c\u6f22\u201d');
+  await inContainer('Paste into');
+  await until(() => terminal.typed !== '', 'the text arrives');
+  assert.equal(terminal.typed, 'caf\u00e9 \u201c\u6f22\u201d');
+  assert.equal((await pc.asked()).at(-1), 'Paste into 201 dns-01?');
+  assert.match(await pc.detail(), /The container gets .*: 8 characters\. It goes/);
+  // The terminal has the keyboard again.
+  await page.keyboard.press('x');
+  await until(() => terminal.typed.endsWith('x'), 'the next key arrives');
+
+  terminal.typed = '';
+  const long = `${'line \u00fc\r\n'.repeat(3000)}end`;
+  await pc.copy(long);
+  await inContainer('Paste into');
+  await until(() => terminal.typed.endsWith('end'), 'a long text arrives');
+  assert.ok(terminal.typed === long.replaceAll('\r\n', '\r'));
+  assert.match(await pc.detail(), /Enter pressed 3000 times\. In a command line, each Enter can run/);
+
+  terminal.typed = '';
+  await inContainer('Paste into');
+  await page.waitForTimeout(300);
+  assert.equal(terminal.typed, '', 'Cancel pastes nothing');
+});
+
+test('the screens get no text on their own', async () => {
   const result = await page.evaluate(async () => {
     const { server } = document.querySelector<HTMLElement>('[data-server]')!.dataset;
     const opened = await window.api.openConsole(server!, 201);

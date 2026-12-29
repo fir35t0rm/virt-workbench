@@ -192,6 +192,15 @@ Containers open as a text terminal:
 | Ctrl+Shift+C | Copy the selected text from a container |
 | Ctrl+Shift+V | Paste into a container |
 
+These are also in the app, under **Help > Quick guide**.
+
+### Copy and paste with a container
+
+Select text with the mouse and press Ctrl+Shift+C, or select **Guest > Copy from container**. To paste, press Ctrl+Shift+V, or select **Guest > Paste into container**. Only the menu asks before it pastes.
+
+- Without Shift, Ctrl+C goes to the container and stops the program that is running.
+- Some programs, such as `htop`, use the mouse themselves. Hold Shift while you select text in those.
+
 ### Copy and paste with a VM
 
 There are two ways, both for text only.
@@ -292,7 +301,7 @@ Avoid using `root@pam` for everyday work.
 
 - Passwords, codes and sign-in tickets are never saved to disk.
 - The app does save server addresses, the realm you last used, accepted fingerprints and your preferences. It saves your user name only if you tick **Remember this server and my user name**. It also saves which VMs you share your clipboard with. **Remove from sidebar** deletes everything it has saved about that server.
-- A VM can't reach your computer's clipboard until you turn on **Share clipboard** for it and confirm. It then gets text only when you go to its console. **Paste into VM** sends the text once, after you confirm.
+- A VM can't reach your computer's clipboard until you turn on **Share clipboard** for it and confirm. It then gets text only when you go to its console. **Paste into VM** and **Paste into container** send the text once, after you confirm.
 - It sends nothing to a server until it has verified the certificate or you have accepted its fingerprint. It warns you if an accepted certificate changes later.
 - It verifies certificates against its own built-in list of public certificate authorities, not your computer's list. If your organisation runs its own authority, you will be asked to check the fingerprint, even if your web browser accepts the certificate.
 

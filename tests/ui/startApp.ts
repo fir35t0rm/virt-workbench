@@ -28,6 +28,8 @@ export interface RunningApp {
     copy(text: string): Promise<void>;
     text(): Promise<string>;
     asked(): Promise<string[]>;
+    /** Adds answers to later questions. Without any left, the answer is Cancel. */
+    answer(...more: ('Share' | 'Paste' | 'Cancel')[]): Promise<void>;
     /** The smaller text of the last question. */
     detail(): Promise<string>;
   }>;
@@ -128,7 +130,7 @@ export async function startApp(
     };
     const catchClipboard = async (...answers: ('Share' | 'Paste' | 'Cancel')[]) => {
       const stand = await app.evaluateHandle(({ clipboard, dialog }, choices) => {
-        const state = { text: '', asked: [] as string[], detail: '' };
+        const state = { text: '', asked: [] as string[], detail: '', choices };
         clipboard.readText = async () => state.text;
         clipboard.writeText = async (text) => void (state.text = text);
         dialog.showMessageBox = (async (_window: unknown, { message, detail, buttons }: Electron.MessageBoxOptions) => {
@@ -144,6 +146,7 @@ export async function startApp(
         text: () => stand.evaluate((state) => state.text),
         asked: () => stand.evaluate((state) => state.asked),
         detail: () => stand.evaluate((state) => state.detail),
+        answer: (...more: string[]) => stand.evaluate((state, added) => void (state.choices as string[]).push(...added), more),
       };
     };
     const minimize = () =>

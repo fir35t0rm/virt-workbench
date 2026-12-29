@@ -232,11 +232,11 @@ export interface AppApi {
   shareClipboard(id: string, on: boolean): Promise<boolean>;
   /** The text on this PC's clipboard. Null if there is none, or if this console does not share it. */
   readClipboard(id: string): Promise<string | null>;
-  /** Puts text from the VM on this PC's clipboard, if this console shares it. Gives whether it did. */
+  /** Puts a guest's text on this PC's clipboard. A VM must share it. Gives whether it did. */
   writeClipboard(id: string, text: string): Promise<boolean>;
   /**
-   * The text on this PC's clipboard, to type in a VM. Asks the user first, unless the VM shares the
-   * clipboard and the text is a single line. Null if there is nothing to type.
+   * The text on this PC's clipboard, to put in a guest. Asks the user first, unless it is a VM that
+   * shares the clipboard and the text is a single line. Null if there is nothing to paste.
    */
   pasteText(id: string): Promise<string | null>;
   onConsoleEvent(listener: (event: ConsoleEvent) => void): () => void;

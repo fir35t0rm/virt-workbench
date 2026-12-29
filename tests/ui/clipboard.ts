@@ -243,9 +243,9 @@ test('the screens cannot reach the clipboard on their own', async () => {
   assert.deepEqual(running.problems, []);
 });
 
-test('a container says how to copy and paste', async () => {
+test('a container does not need it', async () => {
   await open(201);
   await menu();
-  assert.match((await item().getAttribute('title')) ?? '', /Ctrl\+Shift\+C/);
+  assert.match((await item().getAttribute('title')) ?? '', /Containers do not need this/);
   await page.keyboard.press('Escape');
 });

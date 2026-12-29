@@ -5,6 +5,10 @@ import { openTerminal } from './terminalViewer.ts';
 import type { CopyResult, Viewer, ViewerEvents } from './viewer.ts';
 import { openVnc } from './vncViewer.ts';
 
+const FROM_CONTAINER: Partial<Record<CopyResult, string>> = {
+  copied: 'Copied from the container',
+  nothing: 'Nothing is selected in the container',
+};
 const COPIED: Record<CopyResult, string> = {
   copied: 'Copied from the VM',
   already: 'Nothing new to copy. The VM\'s last text is already on your clipboard',
@@ -19,8 +23,10 @@ export interface ConsoleHandle {
   /** Missing for containers, which have no use for it. */
   sendCtrlAltDel?: () => void;
   /** Missing for containers, and for VMs that are not set up for it. */
-  clipboard?: { shared: boolean; share: (on: boolean) => void; copy: () => void };
-  /** Types the text on this PC's clipboard. Missing for containers, and while it types. */
+  clipboard?: { shared: boolean; share: (on: boolean) => void };
+  /** Copies what is selected in the guest. Missing for VMs that do not share the clipboard. */
+  copy?: () => void;
+  /** Puts the text on this PC's clipboard in the guest. Missing while it is being typed. */
   paste?: () => void;
 }
 
@@ -97,6 +103,7 @@ export function ConsoleView({
   async function pasteText() {
     const text = await window.api.pasteText(consoleId);
     const target = viewer.current;
+    if (text !== null) target?.paste?.(text);
     if (text === null || !target?.typeText) return target?.focus();
     const stop = new AbortController();
     paste.current = stop;
@@ -120,7 +127,7 @@ export function ConsoleView({
     viewer.current?.focus();
     setCopied('');
     const result = await viewer.current?.copy?.();
-    if (result) setCopied(COPIED[result]);
+    if (result) setCopied((isTerminal && FROM_CONTAINER[result]) || COPIED[result]);
   }
   useEffect(() => {
     if (!copied) return;
@@ -150,7 +157,7 @@ export function ConsoleView({
     onHandle(
       key,
       isTerminal
-        ? {}
+        ? { copy: () => void copy(), paste: () => void pasteText() }
         : {
             sendCtrlAltDel,
             ...(!typing && { paste: () => void pasteText() }),
@@ -158,8 +165,8 @@ export function ConsoleView({
               clipboard: {
                 shared: clipboard.shared,
                 share: (on) => void share(clipboard.id, on),
-                copy: () => void copy(),
               },
+              ...(clipboard.shared && { copy: () => void copy() }),
             }),
           },
     );
@@ -244,7 +251,7 @@ export function ConsoleView({
           {state === 'connecting' ? 'Connecting…' : state === 'connected' ? 'Connected' : 'Closed'}
           {preview && ', view only'}
         </span>
-        {state === 'connected' && (typing || clipboard?.shared) && (
+        {state === 'connected' && (typing || copied || clipboard?.shared) && (
           <span className="muted" role="status" aria-live={typing ? 'off' : 'polite'}>
             {typing
               ? `Pasting… ${typed}%`

@@ -228,6 +228,18 @@ test('disconnecting the last server returns to the welcome panel', async () => {
   await page.keyboard.press('Escape');
 });
 
+test('the Quick guide shows the shortcuts', async () => {
+  await bar('Help').click();
+  await item('Quick guide').click();
+  const guide = page.getByRole('dialog', { name: 'Quick guide' });
+  await guide.getByRole('row', { name: /Ctrl\+Shift\+V Paste into a container/ }).waitFor();
+  await running.picture('guide');
+  // All of it fits in the window.
+  assert.ok(await guide.evaluate((element) => element.scrollHeight <= element.clientHeight));
+  await page.keyboard.press('Escape');
+  await guide.waitFor({ state: 'detached' });
+});
+
 test('About shows the credits', async () => {
   // The app remembers the address and the accepted certificate, but not the user name.
   await page.getByRole('button', { name: 'Connect to a server' }).click();

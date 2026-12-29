@@ -75,6 +75,14 @@ test('pastes text the user pastes, and keeps the copy keys to itself', async () 
   await eventually(() => assert.equal(latest().typed, 'ls -lx'));
 });
 
+test('shows the exact colours a program asks for', async () => {
+  latest().peer.send(Buffer.from('\x1b[38;2;10;200;30;48;2;60;0;90mcoloured\x1b[0m'));
+  const text = panel(201).locator('.xterm-rows').getByText('coloured', { exact: true });
+  await text.waitFor();
+  const colours = await text.evaluate((element) => [getComputedStyle(element).color, getComputedStyle(element).backgroundColor]);
+  assert.deepEqual(colours, ['rgb(10, 200, 30)', 'rgb(60, 0, 90)']);
+});
+
 test('scrolls back through long output with the mouse wheel', async () => {
   const row = (text: string) => panel(201).locator('.xterm-rows').getByText(text, { exact: true });
   await page.keyboard.press('Control+L');

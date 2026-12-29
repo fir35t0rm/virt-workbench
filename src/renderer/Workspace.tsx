@@ -8,6 +8,7 @@ import {
 } from 'react';
 import type { Guest, Result, SessionInfo } from '../shared/types.ts';
 import { AboutDialog } from './AboutDialog.tsx';
+import { GuideDialog } from './GuideDialog.tsx';
 import { BACKING_UP, BackupsDialog } from './BackupsDialog.tsx';
 import type { Session } from './App.tsx';
 import { ConfirmDialog } from './ConfirmDialog.tsx';
@@ -91,6 +92,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
   /** The address of a server the user may be about to remove. */
   const [removing, setRemoving] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [sidebar, setSidebar] = useState(true);
   /** Kept here, because the sidebar goes away in full screen. */
@@ -366,10 +368,11 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
     : consoleShown || consoleViewProblem
       ? 'No console is connected in this tab.'
       : 'Show the console first.';
+  const isContainer = active?.type === 'lxc';
   const clipboardProblem = activeConsole?.clipboard
     ? ''
-    : active?.type === 'lxc'
-      ? 'Containers do not need this. Copy with Ctrl+Shift+C and paste with Ctrl+Shift+V.'
+    : isContainer
+      ? 'Containers do not need this. Copy and paste work without it.'
       : 'Turn on clipboard sharing under Display in the VM\'s settings first. Then shut it down and start it.';
 
   const menus = [
@@ -445,20 +448,15 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           onSelect: () => activeConsole?.clipboard?.share(!activeConsole.clipboard.shared),
         },
         {
-          label: 'Copy from VM',
-          problem:
-            noConsole || clipboardProblem || (activeConsole?.clipboard?.shared ? '' : 'Turn on Share clipboard first.'),
-          onSelect: () => activeConsole?.clipboard?.copy(),
+          label: `Copy from ${isContainer ? 'container' : 'VM'}`,
+          problem: noConsole || (activeConsole?.copy ? '' : clipboardProblem || 'Turn on Share clipboard first.'),
+          shortcut: isContainer ? 'Ctrl+Shift+C' : undefined,
+          onSelect: () => activeConsole?.copy?.(),
         },
         {
-          label: 'Paste into VM',
-          problem:
-            noConsole ||
-            (active?.type === 'lxc'
-              ? 'In a container, paste with Ctrl+Shift+V.'
-              : activeConsole?.paste
-                ? ''
-                : 'The app is still pasting.'),
+          label: `Paste into ${isContainer ? 'container' : 'VM'}`,
+          problem: noConsole || (activeConsole?.paste ? '' : 'The app is still pasting.'),
+          shortcut: isContainer ? 'Ctrl+Shift+V' : undefined,
           onSelect: () => activeConsole?.paste?.(),
         },
         snapshotsItem(active),
@@ -470,6 +468,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
     {
       label: 'Help',
       items: [
+        { label: 'Quick guide', problem: '', onSelect: () => setGuideOpen(true) },
         {
           label: 'Proxmox VE documentation',
           problem: '',
@@ -628,6 +627,7 @@ export function Workspace({ sessions, saved, onConnect, onDisconnect, onForget }
           </div>
         </main>
       </div>
+      {guideOpen && <GuideDialog onClose={() => setGuideOpen(false)} />}
       {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
       {preferencesOpen && <PreferencesDialog onClose={() => setPreferencesOpen(false)} />}
       {menu && (

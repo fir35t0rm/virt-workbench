@@ -228,18 +228,20 @@ async function shareClipboard(id: string, on: boolean): Promise<boolean> {
   return on;
 }
 
-/** Reads the clipboard for typing it in a VM, once. As above, only the user can allow that. */
+/** Reads the clipboard for pasting it in a guest, once. As above, only the user can allow that. */
 async function pasteText(id: string): Promise<string | null> {
   const guest = consoles.get(id)?.guest;
-  if (!guest || guest.type === 'lxc' || !window) return null;
+  if (!guest || !window) return null;
+  const container = guest.type === 'lxc';
   const copied = (await clipboard.readText().catch(() => '')).replace(/\r\n?/g, '\n');
-  const problem = typingProblem(copied);
+  // A terminal takes any text. A VM gets it as key presses.
+  const problem = container && copied ? (copied.length > MOST_COPIED ? 'The text is too long.' : '') : typingProblem(copied);
   if (problem) {
     await dialog.showMessageBox(window, {
       type: 'info',
       title: app.getName(),
       message: 'The app can\'t paste this',
-      detail: copied ? `${problem}\n\nTo copy it another way, use Share clipboard in the Guest menu.` : problem,
+      detail: copied && !container ? `${problem}\n\nTo copy it another way, use Share clipboard in the Guest menu.` : problem,
       buttons: ['OK'],
       noLink: true,
     });
@@ -252,9 +254,14 @@ async function pasteText(id: string): Promise<string | null> {
     title: app.getName(),
     message: `Paste into ${guest.vmid} ${guest.name}?`,
     detail:
-      `The app types the text on this computer's clipboard in the VM, key by key: ${copied.length} ` +
-      `${copied.length === 1 ? 'character' : 'characters'}${lines > 1 ? `, with Enter pressed ${lines === 2 ? 'once' : `${lines - 1} times`}` : ''}. ` +
-      (lines > 1 ? 'In a command line, each Enter runs what was typed before it.' : 'It goes wherever the cursor is in the VM.'),
+      (container
+        ? 'The container gets the text on this computer\'s clipboard: '
+        : 'The app types the text on this computer\'s clipboard in the VM, key by key: ') +
+      `${copied.length} ${copied.length === 1 ? 'character' : 'characters'}` +
+      `${lines > 1 ? `, with Enter pressed ${lines === 2 ? 'once' : `${lines - 1} times`}` : ''}. ` +
+      (lines > 1
+        ? `In a command line, each Enter ${container ? 'can run' : 'runs'} what was typed before it.`
+        : `It goes wherever the cursor is in the ${container ? 'container' : 'VM'}.`),
     buttons: ['Paste', 'Cancel'],
     defaultId: 0,
     cancelId: 1,
@@ -547,7 +554,9 @@ function registerHandlers(): void {
   });
   handle('clipboard:paste', (id: string) => pasteText(id));
   handle('clipboard:write', async (id: string, copied: string) => {
-    if (!sharesClipboard(id) || typeof copied !== 'string' || copied.length > MOST_COPIED) return false;
+    // A container can't send text by itself. The user selects and copies it in the terminal.
+    const allowed = sharesClipboard(id) || consoles.get(id)?.guest.type === 'lxc';
+    if (!allowed || typeof copied !== 'string' || copied.length > MOST_COPIED) return false;
     const lines = process.platform === 'win32' ? copied.replace(/\r?\n/g, '\r\n') : copied;
     return clipboard.writeText(lines).then(() => true, () => false);
   });

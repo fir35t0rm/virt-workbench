@@ -2,7 +2,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { ConsoleChannel } from './consoleChannel.ts';
-import type { Viewer, ViewerEvents } from './viewer.ts';
+import type { CopyResult, Viewer, ViewerEvents } from './viewer.ts';
 
 /** Shows a container's text console with xterm.js. */
 export function openTerminal(
@@ -29,12 +29,18 @@ export function openTerminal(
   terminal.onBinary((text) => channel.send(Uint8Array.from(text, (char) => char.charCodeAt(0))));
   terminal.onResize(({ cols, rows }) => window.api.resizeConsole(id, cols, rows));
 
+  const copy = async (): Promise<CopyResult> => {
+    const text = terminal.getSelection();
+    if (!text) return 'nothing';
+    return (await window.api.writeClipboard(id, text)) ? 'copied' : 'refused';
+  };
+
   // Ctrl+C and Ctrl+V belong to the container, so copy and paste also need Shift.
   terminal.attachCustomKeyEventHandler((event) => {
     if (!event.ctrlKey || !event.shiftKey || event.altKey) return true;
     if (event.code === 'KeyV') return false; // The browser then pastes as usual.
     if (event.code !== 'KeyC') return true;
-    if (event.type === 'keydown' && terminal.hasSelection()) document.execCommand('copy');
+    if (event.type === 'keydown') void copy();
     event.preventDefault();
     return false;
   });
@@ -102,5 +108,7 @@ export function openTerminal(
     },
     setScale: () => {},
     setPreview: show,
+    copy,
+    paste: (text) => terminal.paste(text),
   };
 }
