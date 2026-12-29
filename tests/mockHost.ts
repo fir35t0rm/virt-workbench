@@ -105,7 +105,7 @@ export interface MockHost {
   /** Every console opened so far. */
   screens: { vmid: number; node: string; peer: WebSocket }[];
   /** What each VM has got from the viewers' clipboards. */
-  pasted: { vmid: number; text: string }[];
+  pasted: { vmid: number; text: string; peer: WebSocket }[];
   /** Tags that only an administrator may give or take. */
   lockedTags: Set<string>;
   /** Colours chosen by an administrator, as the host keeps them. */
@@ -324,13 +324,13 @@ function sendCutText(peer: WebSocket, flags: number, body = Buffer.alloc(0)): vo
 /** Does what QEMU does with the clipboard, for a VM that asks for each new text straight away. */
 function takeCutText(peer: WebSocket, vmid: number, mock: MockHost, data: Buffer): void {
   const size = data.readInt32BE(4);
-  if (size >= 0) return void mock.pasted.push({ vmid, text: 'not the extended kind' });
+  if (size >= 0) return void mock.pasted.push({ vmid, text: 'not the extended kind', peer });
   const flags = data.readUInt32BE(8);
   if (flags & CUT.caps) return;
   if (flags & CUT.notify) sendCutText(peer, CUT.request | CUT.text);
   if (flags & CUT.provide) {
     const plain = inflateSync(data.subarray(12, 8 - size));
-    mock.pasted.push({ vmid, text: plain.subarray(4, 4 + plain.readUInt32BE(0)).toString('utf8') });
+    mock.pasted.push({ vmid, text: plain.subarray(4, 4 + plain.readUInt32BE(0)).toString('utf8'), peer });
   }
   const copied = mock.copied.get(vmid);
   if (flags & CUT.request && copied !== undefined) {

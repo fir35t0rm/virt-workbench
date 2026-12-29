@@ -229,7 +229,9 @@ test('remembers the choice, but not for another VM with the same number', async 
   await use(101);
   await settle();
   assert.equal(await shared(101).count(), 0);
-  assert.deepEqual(pasted(101), []);
+  // The click in reopen() can still give it to the old VM, over the connection that then closes.
+  const { peer } = mock.screens.findLast((screen) => screen.vmid === 101)!;
+  assert.deepEqual(mock.pasted.filter((item) => item.peer === peer).map((item) => item.text), []);
 });
 
 test('the screens cannot reach the clipboard on their own', async () => {
